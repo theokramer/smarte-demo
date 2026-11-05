@@ -1,0 +1,152 @@
+"""Command line.
+
+  python -m smarte run --config config/germany.yaml                      # real time, simulated Arduino
+  python -m smarte run --config config/germany.yaml --port /dev/cu.usbmodem1101
+  python -m smarte run --config config/germany.yaml --demo                # 1 day = 3 minutes
+  python -m smarte plan --config config/germany.yaml                      # show today's plan
+  python -m smarte calibrate --port /dev/cu.usbmodem1101                  # photo sensor min/max
+  python -m smarte ports                                                  # list serial ports
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import time
+from datetime import datetime
+
+from .arduino import SerialLink, SimulatedLink
+from .clock import DemoClock, RealClock
+from .config import hhmm_to_time, load_config
+from .house import HouseState, update_washer_job
+from .logbook import Logbook
+from .planner import Planner
+from .prices import PriceBook
+from .runner import Runner
+from .weather import SolarForecast
+
+
+def _setup(args):
+    cfg = load_config(args.config)
+    forecast = SolarForecast(cfg, offline=args.offline)
+    prices = PriceBook(cfg, offline=args.offline)
+    return cfg, forecast, prices
+
+
+def cmd_run(args) -> None:
+    cfg, forecast, prices = _setup(args)
+    tz = cfg.home.tz
+    if args.port:
+        link = SerialLink(args.port)
+    else:
+        link = SimulatedLink(forecast, cfg.sensor.dark_raw, cfg.sensor.bright_raw, cfg.solar.peak_kw,
+                             clouds=not args.no_clouds)
+    if args.demo or args.fast:  # (link first: opening the port takes ~2 s and must not eat demo time)
+        t = hhmm_to_time(args.start)
+        start = datetime.now(tz).replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)
+        if args.date:  # pretend it's another day (e.g. a sunny June day) -> built-in curves
+            d = datetime.strptime(args.date, "%Y-%m-%d").date()
+            start = start.replace(year=d.year, month=d.month, day=d.day)
+            forecast.offline = prices.offline = True
+        clock = DemoClock(tz, start, seconds_per_day=args.day_seconds, manual=args.fast)
+        tick = 0.25
+    else:
+        clock = RealClock(tz)
+        tick = 1.0
+    book = Logbook(args.db, run_id="") if args.db else None
+    runner = Runner(cfg, clock, forecast, prices, link, logbook=book, tick_real_s=tick)
+    if book:
+        book.run_id = runner.run_id
+    if not args.no_dashboard:
+        from .dashboard import start_dashboard
+        url = start_dashboard(runner, args.dashboard_port)
+        print(f"Dashboard: {url}  (open it in your browser — the sun slider replaces the photo sensor)")
+        if args.open:
+            import webbrowser
+            webbrowser.open(url)
+    hours = args.hours if args.hours else (24 if (args.demo or args.fast) else None)
+    print(f"SmartE · {cfg.home.name} · {'fast test' if args.fast else 'demo (1 day = %ds)' % args.day_seconds if args.demo else 'real time'}"
+          f" · Arduino: {args.port or 'simulated'}")
+    try:
+        runner.run(sim_hours=hours, fast=args.fast)
+    except KeyboardInterrupt:
+        print(runner.summary())
+
+
+def cmd_plan(args) -> None:
+    cfg, forecast, prices = _setup(args)
+    now = datetime.now(cfg.home.tz)
+    forecast.refresh(now)
+    prices.refresh(now)
+    state = HouseState.initial(cfg)
+    update_washer_job(cfg, state, now)
+    plan = Planner(cfg, forecast, prices).plan(now, state)
+    cur = cfg.home.currency
+    print(f"Weather: {forecast.source} · Prices: {prices.describe()}\n")
+    print("time   sun kW  house kW  washer  buy      sell")
+    for s in plan.slots[: 24 * 4: 4]:
+        print(f"{s.start:%H:%M}  {s.solar_kw:5.1f}  {s.base_kw:7.1f}  {s.washer_kw:6.1f}  "
+              f"{cur}{s.buy:.3f}  {cur}{s.sell:.3f}")
+    print("\n" + "\n".join("• " + n for n in plan.notes))
+
+
+def cmd_calibrate(args) -> None:
+    link = SerialLink(args.port)
+    print("Reading the photo sensor for %d s — cover it, then shine your 'sun' on it …" % args.seconds)
+    lo, hi = 1023.0, 0.0
+    end = time.time() + args.seconds
+    while time.time() < end:
+        r = link.read_sensor(datetime.now())
+        if r is not None:
+            lo, hi = min(lo, r), max(hi, r)
+            print(f"\r raw {r:6.0f}   min {lo:6.0f}   max {hi:6.0f}", end="", flush=True)
+        time.sleep(0.1)
+    link.close()
+    print(f"\n\nPut this into your config:\nsensor:\n  dark_raw: {int(lo)}\n  bright_raw: {int(hi)}")
+
+
+def cmd_ports(_args) -> None:
+    from serial.tools import list_ports
+    for p in list_ports.comports():
+        print(f"{p.device}\t{p.description}")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="smarte")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("run", help="run the house")
+    r.add_argument("--config", default="config/germany.yaml")
+    r.add_argument("--port", help="serial port of the Arduino (leave out to simulate it)")
+    r.add_argument("--demo", action="store_true", help="fast demo clock")
+    r.add_argument("--day-seconds", type=float, default=180, help="real seconds per simulated day (demo)")
+    r.add_argument("--start", default="05:00", help="simulated start time (demo)")
+    r.add_argument("--date", help="simulate another date, e.g. 2026-06-21 (uses built-in weather/price curves)")
+    r.add_argument("--hours", type=float, help="stop after this many simulated hours")
+    r.add_argument("--fast", action="store_true", help="no waiting at all (for testing the logic)")
+    r.add_argument("--offline", action="store_true", help="don't call any API, use built-in curves")
+    r.add_argument("--no-clouds", action="store_true", help="simulator: no random clouds")
+    r.add_argument("--db", default="smarte_log.sqlite", help="SQLite log file ('' to disable)")
+    r.add_argument("--dashboard-port", type=int, default=8000)
+    r.add_argument("--no-dashboard", action="store_true")
+    r.add_argument("--open", action="store_true", help="open the dashboard in the browser")
+    r.set_defaults(func=cmd_run)
+
+    pl = sub.add_parser("plan", help="print the plan for the next 24 h")
+    pl.add_argument("--config", default="config/germany.yaml")
+    pl.add_argument("--offline", action="store_true")
+    pl.set_defaults(func=cmd_plan)
+
+    c = sub.add_parser("calibrate", help="find dark/bright values of the photo sensor")
+    c.add_argument("--port", required=True)
+    c.add_argument("--seconds", type=int, default=20)
+    c.set_defaults(func=cmd_calibrate)
+
+    sub.add_parser("ports", help="list serial ports").set_defaults(func=cmd_ports)
+
+    args = p.parse_args()
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

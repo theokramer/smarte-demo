@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartE House</title>
+<style>
+  :root {
+    --bg: #F5F5EF; --card: #FFFFFF; --ink: #20251F; --muted: #747970; --line: #E2E5DB;
+    --green: #527346; --green-l: #DDE9D2; --sun: #E6BA4B; --sun-l: #F9F0CD; --terra: #A56C59; --terra-l: #EEDDD5;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; padding: 18px 24px 8px; }
+  header h1 { font-size: 22px; font-weight: 600; margin: 0; }
+  header .time { font-size: 22px; font-variant-numeric: tabular-nums; }
+  header .meta { color: var(--muted); font-size: 13px; }
+  main { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; padding: 8px 24px 24px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; padding: 8px 16px 16px; } header { padding: 16px; } }
+  .card { background: var(--card); border-radius: 20px; padding: 18px; border: 1px solid var(--line); }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  svg { width: 100%; height: auto; display: block; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
+  .stat { background: var(--bg); border-radius: 14px; padding: 10px 12px; }
+  .stat .k { font-size: 12px; color: var(--muted); }
+  .stat .v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  @media (max-width: 600px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .why { font-size: 18px; line-height: 1.4; margin: 0 0 12px; }
+  ul.notes { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
+  ul.notes li { margin: 4px 0; }
+  .prices { display: flex; gap: 10px; margin-top: 12px; }
+  .pill { border-radius: 999px; padding: 6px 12px; font-size: 14px; font-weight: 600; }
+  .pill.buy { background: var(--terra-l); color: var(--terra); }
+  .pill.sell { background: var(--green-l); color: var(--green); }
+  .sunctl { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .sunctl input[type=range] { flex: 1; min-width: 180px; accent-color: var(--sun); height: 28px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 8px 14px; cursor: pointer; }
+  button.on { background: var(--green); color: #fff; border-color: var(--green); }
+  .src { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  canvas { width: 100%; height: 170px; display: block; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 6px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .right { display: flex; flex-direction: column; gap: 16px; }
+  .drum { transform-origin: 0 0; }
+  .spin { animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .flow { stroke-dasharray: 6 8; animation: flow 0.8s linear infinite; }
+  .flow.rev { animation-direction: reverse; }
+  @keyframes flow { to { stroke-dashoffset: -14; } }
+  .blink { animation: blink .9s steps(2, start) infinite; }
+  @keyframes blink { to { visibility: hidden; } }
+  #waiting { padding: 60px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="home">SmartE House</h1>
+  <span class="time" id="time">--:--</span>
+  <span class="meta" id="mode"></span>
+</header>
+<div id="waiting">Starting… (waiting for the first decision)</div>
+<main id="app" hidden>
+  <section class="card">
+    <svg viewBox="0 0 440 300" aria-label="The demo house">
+      <defs>
+        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+          <stop id="sky1" offset="0" stop-color="#DCE8F2"/><stop offset="1" stop-color="#F5F5EF"/>
+        </linearGradient>
+      </defs>
+      <rect width="440" height="300" fill="url(#sky)" rx="16"/>
+      <!-- sun -->
+      <circle id="sunGlow" cx="60" cy="50" r="40" fill="#E6BA4B" opacity=".25"/>
+      <circle id="sun" cx="60" cy="50" r="20" fill="#E6BA4B"/>
+      <!-- grid pole -->
+      <line x1="410" y1="80" x2="410" y2="270" stroke="#8B8F86" stroke-width="5"/>
+      <line x1="396" y1="92" x2="424" y2="92" stroke="#8B8F86" stroke-width="4"/>
+      <path id="gridLine" d="M410 92 Q 330 115 256 160" fill="none" stroke="#C9CCC2" stroke-width="4"/>
+      <text x="410" y="290" text-anchor="middle" font-size="11" fill="#747970">grid</text>
+      <!-- house -->
+      <polygon points="70,140 170,70 270,140" fill="#4F6448"/>
+      <g id="panels"></g>
+      <rect x="85" y="140" width="170" height="130" fill="#EADBC6" stroke="#C9B79E"/>
+      <line x1="85" y1="205" x2="255" y2="205" stroke="#C9B79E"/>
+      <g id="rooms"></g>
+      <!-- washer -->
+      <rect x="196" y="222" width="40" height="44" rx="5" fill="#FFFFFF" stroke="#B9BEB2"/>
+      <circle cx="216" cy="246" r="13" fill="#DCE8F2" stroke="#9AA093"/>
+      <g transform="translate(216 246)"><g id="drum" class="drum"><line x1="-10" y1="0" x2="10" y2="0" stroke="#527346" stroke-width="3"/><line x1="0" y1="-10" x2="0" y2="10" stroke="#527346" stroke-width="3"/></g></g>
+      <text x="216" y="217" text-anchor="middle" font-size="10" fill="#747970">washer</text>
+      <!-- garage + car -->
+      <rect x="270" y="190" width="105" height="80" fill="#E4DCCD" stroke="#C9B79E"/>
+      <polygon points="264,190 322,160 381,190" fill="#5C6F55"/>
+      <rect x="286" y="232" width="74" height="22" rx="8" fill="#9AA6B2"/>
+      <rect x="298" y="220" width="46" height="16" rx="6" fill="#B7C1CB"/>
+      <circle cx="301" cy="256" r="7" fill="#3C3F3A"/><circle cx="345" cy="256" r="7" fill="#3C3F3A"/>
+      <g id="evbar"></g>
+      <text id="evtext" x="322" y="284" text-anchor="middle" font-size="11" fill="#747970">car</text>
+    </svg>
+    <div class="stats">
+      <div class="stat"><div class="k">Sun</div><div class="v" id="sSun">–</div></div>
+      <div class="stat"><div class="k">House uses</div><div class="v" id="sLoad">–</div></div>
+      <div class="stat"><div class="k">Car battery</div><div class="v" id="sEv">–</div></div>
+      <div class="stat"><div class="k">Money so far</div><div class="v" id="sMoney">–</div></div>
+    </div>
+  </section>
+
+  <div class="right">
+    <section class="card">
+      <h2>What it does right now</h2>
+      <p class="why" id="why">–</p>
+      <div class="prices"><span class="pill buy" id="buy">buy –</span><span class="pill sell" id="sell">sell –</span></div>
+    </section>
+    <section class="card">
+      <h2>Sun (replaces the photo sensor)</h2>
+      <div class="sunctl">
+        <button id="auto" class="on">Auto</button>
+        <input id="slider" type="range" min="0" max="100" value="50" aria-label="Sun strength">
+        <span id="sliderVal" style="min-width:48px;font-variant-numeric:tabular-nums">auto</span>
+      </div>
+      <div class="src" id="sunsrc"></div>
+    </section>
+    <section class="card">
+      <h2>The plan</h2>
+      <ul class="notes" id="notes"></ul>
+    </section>
+  </div>
+
+  <section class="card" style="grid-column: 1 / -1">
+    <h2>Today</h2>
+    <canvas id="chart"></canvas>
+    <div class="legend"><span><i style="background:#E6BA4B"></i>sun kW</span><span><i style="background:#20251F"></i>house kW</span>
+      <span><i style="background:#A56C59"></i>buying</span><span><i style="background:#527346"></i>selling</span><span><i style="background:#7A9CC6"></i>car %</span></div>
+    <div class="src" id="sources"></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const ROOM_POS = [[100,215,55,40],[150,150,55,40],[100,150,40,40],[160,215,30,40],[215,150,30,40]];
+let manual = false;
+
+function fmtMoney(c, v) { return (v < 0 ? "−" : "+") + c + Math.abs(v).toFixed(2); }
+
+function draw(s) {
+  $("waiting").hidden = true; $("app").hidden = false;
+  $("home").textContent = s.home; $("time").textContent = s.time;
+  $("mode").textContent = s.speed > 1 ? `demo · 1 day = ${Math.round(86400 / s.speed)} s` : "real time";
+  const f = Math.min(1, s.solar_kw / s.peak_kw);
+  $("sun").setAttribute("r", 8 + 16 * f); $("sun").setAttribute("opacity", 0.25 + 0.75 * f);
+  $("sunGlow").setAttribute("r", 20 + 40 * f); $("sunGlow").setAttribute("opacity", 0.35 * f);
+  $("sky1").setAttribute("stop-color", f > 0.05 ? "#DCE8F2" : "#4A5168");
+
+  // solar panels glow with the sun
+  let p = ""; const pc = `rgb(${Math.round(60+130*f)},${Math.round(85+110*f)},${Math.round(125+70*f)})`;
+  for (let i = 0; i < 4; i++) p += `<rect x="${i*24}" y="0" width="21" height="16" fill="${pc}" stroke="#2F3B4A"/>`;
+  $("panels").innerHTML = `<g transform="translate(96 124) rotate(-35)">${p}</g>`;
+
+  // rooms
+  $("rooms").innerHTML = s.rooms.map((r, i) => {
+    const [x, y, w, h] = ROOM_POS[i % ROOM_POS.length];
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${r.on ? "#F8D776" : "#5A5F57"}" stroke="#C9B79E"/>
+      <text x="${x + w/2}" y="${y + h + 11}" text-anchor="middle" font-size="9" fill="#747970">${r.name}</text>`;
+  }).join("");
+
+  // washer
+  $("drum").classList.toggle("spin", s.motor > 0);
+
+  // car battery
+  if (s.ev) {
+    const n = s.ev.bars, segW = 14; let g = "";
+    for (let i = 0; i < n; i++) {
+      const on = i < s.ev.level;
+      const cls = (s.ev.mode === "C" && i === s.ev.level) || (s.ev.mode === "D" && i === s.ev.level - 1) ? "blink" : "";
+      g += `<rect class="${cls}" x="${322 - n*segW/2 + i*segW}" y="198" width="${segW-3}" height="14" rx="2" fill="${on || (cls && s.ev.mode==='C') ? "#527346" : "#D6DACD"}"/>`;
+    }
+    $("evbar").innerHTML = g;
+    const txt = s.ev.mode === "C" ? `charging ${s.ev.charge_kw} kW` : s.ev.mode === "D" ? `powering house ${s.ev.discharge_kw} kW` : "car idle";
+    $("evtext").textContent = txt;
+    $("sEv").textContent = Math.round(s.ev.soc * 100) + "%";
+  }
+
+  // grid line
+  const gl = $("gridLine");
+  gl.setAttribute("stroke", s.grid.state === "B" ? "#A56C59" : s.grid.state === "S" ? "#527346" : "#C9CCC2");
+  gl.classList.toggle("flow", s.grid.state !== "O");
+  gl.classList.toggle("rev", s.grid.state === "S");
+
+  $("sSun").textContent = s.solar_kw.toFixed(1) + " kW";
+  $("sLoad").textContent = (s.house_kw + s.washer.kw).toFixed(1) + " kW";
+  $("sMoney").textContent = fmtMoney(s.currency, s.money);
+  $("why").textContent = s.reason.charAt(0).toUpperCase() + s.reason.slice(1);
+  $("buy").textContent = `buy ${s.currency}${s.buy.toFixed(3)}/kWh`;
+  $("sell").textContent = `sell ${s.currency}${s.sell.toFixed(3)}/kWh`;
+  $("notes").innerHTML = s.notes.map(n => `<li>${n}</li>`).join("");
+  $("sunsrc").textContent = "Sun comes from: " + s.sun_source;
+  $("sources").textContent = s.sources;
+  if (!manual) $("slider").value = Math.round(f * 100);
+  drawChart(s.history, s.peak_kw);
+}
+
+function drawChart(h, peak) {
+  const c = $("chart"), dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr;
+  const x = c.getContext("2d"); x.scale(dpr, dpr); x.clearRect(0, 0, W, H);
+  if (h.length < 2) return;
+  const max = Math.max(peak, ...h.map(p => p.load)) * 1.05, n = h.length;
+  const X = i => 28 + (W - 36) * i / (n - 1), Y = v => H - 18 - (H - 28) * v / max;
+  x.font = "10px sans-serif"; x.fillStyle = "#747970";
+  for (let i = 0; i < n; i += Math.ceil(n / 8)) x.fillText(h[i].t, X(i) - 12, H - 4);
+  x.strokeStyle = "#E2E5DB"; x.beginPath(); x.moveTo(28, Y(0)); x.lineTo(W - 8, Y(0)); x.stroke();
+  const bw = Math.max(2, (W - 36) / n * 0.6);
+  h.forEach((p, i) => { if (p.grid) { x.fillStyle = p.grid > 0 ? "#A56C59" : "#527346"; x.fillRect(X(i) - bw/2, Y(Math.abs(p.grid)), bw, Y(0) - Y(Math.abs(p.grid))); } });
+  const line = (key, color, w, scale = 1) => { x.strokeStyle = color; x.lineWidth = w; x.beginPath();
+    h.forEach((p, i) => i ? x.lineTo(X(i), Y(p[key] * scale)) : x.moveTo(X(i), Y(p[key] * scale))); x.stroke(); };
+  line("solar", "#E6BA4B", 3); line("load", "#20251F", 2); line("ev", "#7A9CC6", 2, max);
+}
+
+async function poll() {
+  try {
+    const s = await (await fetch("/state")).json();
+    if (s.ready) draw(s);
+  } catch (e) { $("waiting").hidden = false; $("waiting").textContent = "Lost connection to the SmartE program — is it still running?"; }
+  setTimeout(poll, 500);
+}
+
+function setSun(v) { fetch("/sun?value=" + v, { method: "POST" }); }
+$("slider").addEventListener("input", e => {
+  manual = true; $("auto").classList.remove("on");
+  $("sliderVal").textContent = e.target.value + "%"; setSun(e.target.value / 100);
+});
+$("auto").addEventListener("click", () => { manual = false; $("auto").classList.add("on"); $("sliderVal").textContent = "auto"; setSun("auto"); });
+poll();
+</script>
+</body>
+</html>

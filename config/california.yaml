@@ -1,0 +1,68 @@
+# SmartE demo house — California (secondary market)
+# All money values are in USD per kWh. Times are local.
+# NOTE: the price numbers below are illustrative PG&E-style values.
+#       Replace them with the numbers from your own rate plan.
+
+home:
+  name: Maple House (Berkeley)
+  country: US
+  timezone: America/Los_Angeles
+  latitude: 37.87
+  longitude: -122.27
+  currency: "$"
+
+solar:
+  peak_kw: 6.0
+  tilt: 25
+  azimuth: 0                # 0 = south
+  performance_ratio: 0.85
+
+sensor:
+  dark_raw: 40
+  bright_raw: 900
+
+prices:
+  import:
+    mode: schedule          # time-of-use: same pattern every day
+    schedule:               # first matching window wins, "default" otherwise
+      - {hours: "16:00-21:00", price: 0.52}   # peak
+      - {hours: "15:00-16:00", price: 0.44}   # part-peak
+      - {hours: "21:00-24:00", price: 0.44}
+    default: 0.40
+  export:
+    mode: schedule          # Net Billing Tariff (NEM 3.0): low midday, higher in the evening
+    schedule:
+      - {hours: "09:00-16:00", price: 0.03}
+      - {hours: "16:00-21:00", price: 0.08}
+    default: 0.04
+
+house:
+  always_on_kw: 0.15
+  rooms:
+    - {name: Living room, led: 1, kw: 0.30, lights_on: ["06:30-08:00", "17:30-23:00"]}
+    - {name: Kitchen,     led: 2, kw: 0.40, lights_on: ["07:00-08:00", "12:00-13:00", "18:00-20:00"]}
+    - {name: Office,      led: 3, kw: 0.20, lights_on: ["08:30-17:00"]}
+
+appliances:
+  washer:
+    kw: 2.0
+    duration_min: 90
+    motor_speed: 200
+    ready_at: "07:30"
+    done_by: "21:00"
+
+ev:
+  capacity_kwh: 60
+  start_soc: 0.55
+  max_charge_kw: 11
+  bidirectional: true
+  max_discharge_kw: 7
+  efficiency: 0.95
+  wear_cost_per_kwh: 0.03
+  departure: "07:30"
+  needed_soc_at_departure: 0.50
+  reserve_soc: 0.30
+  plugged_in: ["00:00-24:00"]
+
+display:
+  ev_bar_leds: 4

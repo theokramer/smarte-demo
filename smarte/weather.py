@@ -1,0 +1,143 @@
+"""Solar forecast from Open-Meteo (free, no API key), with an offline clear-sky fallback.
+
+We ask Open-Meteo directly for the irradiance on the tilted panel ("global_tilted_irradiance"),
+so we don't need pvlib: solar_kw = irradiance / 1000 * peak_kw * performance_ratio * temperature_factor.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import requests
+
+from .config import Config
+from .series import Step, StepSeries
+
+log = logging.getLogger(__name__)
+
+OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+
+
+def fetch_open_meteo(cfg: Config, days: int = 2, timeout: float = 15) -> dict:
+    params = {
+        "latitude": cfg.home.latitude,
+        "longitude": cfg.home.longitude,
+        "hourly": "global_tilted_irradiance,temperature_2m,cloud_cover",
+        "tilt": cfg.solar.tilt,
+        "azimuth": cfg.solar.azimuth,
+        "forecast_days": days,
+        "timezone": cfg.home.timezone,
+    }
+    r = requests.get(OPEN_METEO_URL, params=params, timeout=timeout)
+    r.raise_for_status()
+    return r.json()
+
+
+def _temperature_factor(temp_c: float | None) -> float:
+    # Panels lose ~0.4 %/°C above 25 °C cell temperature; cells run ~20 °C above air in sun.
+    if temp_c is None:
+        return 1.0
+    cell = temp_c + 20
+    return max(0.75, 1 - 0.004 * max(0.0, cell - 25))
+
+
+def parse_open_meteo(data: dict, cfg: Config) -> tuple[StepSeries, StepSeries]:
+    """Returns (solar_kw series, cloud_cover % series) in 1-hour steps.
+
+    Open-Meteo radiation values are the mean of the *preceding* hour,
+    so the value stamped 13:00 belongs to 12:00–13:00.
+    """
+    tz = cfg.home.tz
+    h = data["hourly"]
+    solar, clouds = [], []
+    for i, ts in enumerate(h["time"]):
+        end = datetime.fromisoformat(ts).replace(tzinfo=tz)
+        start = end - timedelta(hours=1)
+        gti = h["global_tilted_irradiance"][i] or 0.0
+        temp = h.get("temperature_2m", [None] * len(h["time"]))[i]
+        kw = gti / 1000.0 * cfg.solar.peak_kw * cfg.solar.performance_ratio * _temperature_factor(temp)
+        solar.append(Step(start, end, round(kw, 3)))
+        cc = h.get("cloud_cover", [None] * len(h["time"]))[i]
+        clouds.append(Step(start, end, float(cc) if cc is not None else 0.0))
+    return StepSeries(solar), StepSeries(clouds)
+
+
+# ---------- offline fallback ----------
+
+def sun_elevation_deg(t: datetime, lat: float, lon: float) -> float:
+    """Approximate solar elevation (NOAA formulas, accurate to ~1°)."""
+    utc = t.astimezone(timezone.utc).timetuple()
+    doy = utc.tm_yday
+    hour = utc.tm_hour + utc.tm_min / 60
+    g = 2 * math.pi / 365 * (doy - 1 + (hour - 12) / 24)
+    decl = (0.006918 - 0.399912 * math.cos(g) + 0.070257 * math.sin(g) - 0.006758 * math.cos(2 * g)
+            + 0.000907 * math.sin(2 * g) - 0.002697 * math.cos(3 * g) + 0.00148 * math.sin(3 * g))
+    eqt = 229.18 * (0.000075 + 0.001868 * math.cos(g) - 0.032077 * math.sin(g)
+                    - 0.014615 * math.cos(2 * g) - 0.040849 * math.sin(2 * g))
+    true_solar_min = hour * 60 + eqt + 4 * lon
+    ha = math.radians(true_solar_min / 4 - 180)
+    la = math.radians(lat)
+    cos_zen = math.sin(la) * math.sin(decl) + math.cos(la) * math.cos(decl) * math.cos(ha)
+    return math.degrees(math.asin(max(-1.0, min(1.0, cos_zen))))
+
+
+def synthetic_forecast(cfg: Config, start: datetime, hours: int = 48,
+                       cloudiness: dict[int, float] | None = None) -> tuple[StepSeries, StepSeries]:
+    """Clear-sky-ish solar curve from the sun's position. cloudiness: {day_offset: 0..1}."""
+    tz = cfg.home.tz
+    base = start.astimezone(tz).replace(minute=0, second=0, microsecond=0)
+    cloudiness = cloudiness or {}
+    solar, clouds = [], []
+    for i in range(hours * 4):
+        s = base + timedelta(minutes=15 * i)
+        mid = s + timedelta(minutes=7.5)
+        elev = sun_elevation_deg(mid, cfg.home.latitude, cfg.home.longitude)
+        clear = max(0.0, math.sin(math.radians(elev))) ** 1.15 * 1.05  # rough plane-of-array factor
+        day = (s.date() - base.date()).days
+        c = cloudiness.get(day, 0.15)
+        kw = clear * cfg.solar.peak_kw * cfg.solar.performance_ratio * (1 - 0.75 * c)
+        solar.append(Step(s, s + timedelta(minutes=15), round(kw, 3)))
+        clouds.append(Step(s, s + timedelta(minutes=15), c * 100))
+    return StepSeries(solar), StepSeries(clouds)
+
+
+class SolarForecast:
+    """Keeps the latest forecast; refreshes from Open-Meteo, falls back to synthetic data."""
+
+    def __init__(self, cfg: Config, offline: bool = False, cache_dir: Path | None = None):
+        self.cfg = cfg
+        self.offline = offline
+        self.cache_file = (cache_dir or Path(".cache")) / f"open_meteo_{cfg.home.country}.json"
+        self.solar: StepSeries = StepSeries([])
+        self.clouds: StepSeries = StepSeries([])
+        self.source = "none"
+
+    def refresh(self, now: datetime) -> None:
+        if not self.offline:
+            try:
+                data = fetch_open_meteo(self.cfg)
+                self.cache_file.parent.mkdir(parents=True, exist_ok=True)
+                self.cache_file.write_text(json.dumps(data))
+                self.solar, self.clouds = parse_open_meteo(data, self.cfg)
+                self.source = "Open-Meteo"
+                return
+            except Exception as e:  # network down, API change …
+                log.warning("Open-Meteo failed (%s), trying cache / offline curve", e)
+                if self.cache_file.exists():
+                    self.solar, self.clouds = parse_open_meteo(json.loads(self.cache_file.read_text()), self.cfg)
+                    self.source = "Open-Meteo (cached)"
+                    return
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        self.solar, self.clouds = synthetic_forecast(self.cfg, start)
+        self.source = "offline clear-sky curve"
+
+    def solar_kw(self, t: datetime) -> float:
+        v = self.solar.at(t)
+        return v if v is not None else 0.0
+
+    def cloud_cover(self, t: datetime) -> float:
+        v = self.clouds.at(t)
+        return v if v is not None else 0.0
