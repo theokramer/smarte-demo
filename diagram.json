@@ -1,0 +1,212 @@
+{
+  "version": 1,
+  "author": "SmartE (CIVENG 186, Team 6)",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "wokwi-arduino-uno",
+      "id": "uno",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_water",
+      "top": -240,
+      "left": -30,
+      "attrs": {
+        "color": "orange",
+        "label": "Water heater"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_water",
+      "top": -150,
+      "left": -54,
+      "rotate": 90,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_sell",
+      "top": -240,
+      "left": 70,
+      "attrs": {
+        "color": "green",
+        "label": "Selling to grid"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_sell",
+      "top": -150,
+      "left": 46,
+      "rotate": 90,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_heatpump",
+      "top": -240,
+      "left": 170,
+      "attrs": {
+        "color": "red",
+        "label": "Heat pump"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_heatpump",
+      "top": -150,
+      "left": 146,
+      "rotate": 90,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_washer",
+      "top": -240,
+      "left": 270,
+      "attrs": {
+        "color": "white",
+        "label": "Washer"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_washer",
+      "top": -150,
+      "left": 246,
+      "rotate": 90,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-photoresistor-sensor",
+      "id": "sun",
+      "top": 260,
+      "left": 30,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-text",
+      "id": "title",
+      "top": -290,
+      "left": -30,
+      "attrs": {
+        "text": "SmartE demo house"
+      }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "sun_label",
+      "top": 235,
+      "left": 30,
+      "attrs": {
+        "text": "Sun: click the sensor, move the light slider"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "uno:13",
+      "r_water:2",
+      "green",
+      []
+    ],
+    [
+      "r_water:1",
+      "led_water:A",
+      "green",
+      []
+    ],
+    [
+      "led_water:C",
+      "uno:GND.1",
+      "black",
+      []
+    ],
+    [
+      "uno:11",
+      "r_sell:2",
+      "green",
+      []
+    ],
+    [
+      "r_sell:1",
+      "led_sell:A",
+      "green",
+      []
+    ],
+    [
+      "led_sell:C",
+      "led_water:C",
+      "black",
+      []
+    ],
+    [
+      "uno:10",
+      "r_heatpump:2",
+      "green",
+      []
+    ],
+    [
+      "r_heatpump:1",
+      "led_heatpump:A",
+      "green",
+      []
+    ],
+    [
+      "led_heatpump:C",
+      "led_sell:C",
+      "black",
+      []
+    ],
+    [
+      "uno:9",
+      "r_washer:2",
+      "green",
+      []
+    ],
+    [
+      "r_washer:1",
+      "led_washer:A",
+      "green",
+      []
+    ],
+    [
+      "led_washer:C",
+      "led_heatpump:C",
+      "black",
+      []
+    ],
+    [
+      "sun:VCC",
+      "uno:5V",
+      "red",
+      []
+    ],
+    [
+      "sun:GND",
+      "uno:GND.2",
+      "black",
+      []
+    ],
+    [
+      "sun:AO",
+      "uno:A0",
+      "orange",
+      []
+    ]
+  ],
+  "dependencies": {}
+}

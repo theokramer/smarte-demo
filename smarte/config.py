@@ -216,9 +216,23 @@ def _day(d: dict) -> DayRoutine:
                       hhmm_to_time(d["back"]) if d.get("back") else None)
 
 
-def load_config(path: str | Path) -> Config:
-    path = Path(path)
+def _merge(base: dict, over: dict) -> dict:
+    """Settings in `over` win; nested sections are merged key by key."""
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def _read_yaml(path: Path) -> dict:
+    """Read a config file. `extends: other.yaml` starts from that file (path relative to this one)."""
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    parent = raw.pop("extends", None)
+    return _merge(_read_yaml(path.parent / parent), raw) if parent else raw
+
+
+def load_config(path: str | Path) -> Config:
+    raw = _read_yaml(Path(path))
     r = raw["routine"]
     routine = Routine(_day(r["weekdays"]), _day(r["weekend"]),
                       [Window.parse(r["quiet_hours"])] if r.get("quiet_hours") else [],

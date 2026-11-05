@@ -32,10 +32,20 @@ class DemoClock:
         self._manual_offset = timedelta(0)
 
     def now(self) -> datetime:
+        base = self.start_sim + self._manual_offset
         if self.manual:
-            return self.start_sim + self._manual_offset
+            return base
         elapsed = _time.monotonic() - self._real_start
-        return self.start_sim + timedelta(seconds=elapsed * self.speed)
+        return base + timedelta(seconds=elapsed * self.speed)
 
     def advance(self, sim_seconds: float) -> None:
         self._manual_offset += timedelta(seconds=sim_seconds)
+
+    def set_speed(self, speed: float) -> None:
+        """Change how fast time runs from now on (0 = paused)."""
+        self.start_sim, self._manual_offset = self.now(), timedelta(0)
+        self._real_start = _time.monotonic()
+        self.speed = speed
+
+    def jump_to(self, target: datetime) -> None:
+        self._manual_offset += target - self.now()

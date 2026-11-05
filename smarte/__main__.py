@@ -14,7 +14,7 @@ import logging
 import time
 from datetime import datetime
 
-from .arduino import SerialLink, SimulatedLink
+from .arduino import SerialLink, SimulatedLink, calibration_range
 from .clock import DemoClock, RealClock
 from .config import hhmm_to_time, load_config
 from .house import HouseState, update_jobs
@@ -95,17 +95,25 @@ def cmd_plan(args) -> None:
 
 def cmd_calibrate(args) -> None:
     link = SerialLink(args.port)
-    print("Reading the photo sensor for %d s — cover it, then shine your 'sun' on it …" % args.seconds)
-    lo, hi = 1023.0, 0.0
+    print("Reading the photo sensor for %d s — first make it DARK, then make it BRIGHT …" % args.seconds)
+    readings: list[float] = []
     end = time.time() + args.seconds
     while time.time() < end:
         r = link.read_sensor(datetime.now())
         if r is not None:
-            lo, hi = min(lo, r), max(hi, r)
-            print(f"\r raw {r:6.0f}   min {lo:6.0f}   max {hi:6.0f}", end="", flush=True)
+            readings.append(r)
+            print(f"\r raw {r:6.0f}   min {min(readings):6.0f}   max {max(readings):6.0f}", end="", flush=True)
         time.sleep(0.1)
     link.close()
-    print(f"\n\nPut this into your config:\nsensor:\n  dark_raw: {int(lo)}\n  bright_raw: {int(hi)}")
+    if not readings:
+        print("\nNo sensor readings arrived. Is the Arduino (or the Wokwi simulator tab) running?")
+        return
+    dark, bright = calibration_range(readings)
+    if abs(bright - dark) < 50:
+        print(f"\n\nThe sensor barely changed (stayed near {dark}), so there is nothing to calibrate. "
+              "Keep your config as it is and try again: dark first, then bright.")
+        return
+    print(f"\n\nPut this into your config:\nsensor:\n  dark_raw: {dark}\n  bright_raw: {bright}")
 
 
 def cmd_ports(_args) -> None:

@@ -88,8 +88,53 @@ Open `arduino/smarte_house/smarte_house.ino` in the Arduino IDE (board: *Arduino
 | Photo resistor | A0 | voltage divider with ~10 kΩ |
 | Built-in LED matrix | — | shows the EV battery |
 
-Calibrate the sensor once it's mounted: `python -m smarte calibrate --port <port>` → copy `dark_raw` / `bright_raw` into the config.
+Calibrate the sensor once it's mounted: `python -m smarte calibrate --port <port>` (make it dark first, then bright) → copy `dark_raw` / `bright_raw` into the config.
 Protocol (115200 baud): `L 4 1`, `M 200`, `EV 2 C`, `G S`, `PING` → Arduino answers `S <0..1023>` 5×/s; 5 s without messages → motor off.
+
+## Wokwi simulation (no hardware needed)
+
+See a simulated Arduino circuit react to the real Python program. `diagram.json` is the circuit, `wokwi.toml` points to the compiled sketch and forwards its serial port to `localhost:4000`.
+
+**Once:** install [VS Code](https://code.visualstudio.com) with the *Wokwi Simulator* extension, press `F1` → **Wokwi: Request a New License** and follow the browser steps. Then:
+```
+brew install arduino-cli
+arduino-cli core update-index && arduino-cli core install arduino:avr
+```
+
+**Every time the sketch changes:**
+```
+arduino-cli compile --fqbn arduino:avr:uno --output-dir build arduino/smarte_house
+```
+
+**Run it:**
+1. Open this folder in VS Code, press `F1` → **Wokwi: Start Simulator**. Keep the simulator tab visible, otherwise the simulation pauses.
+2. Calibrate (optional, `config/wokwi.yaml` already holds calibrated values): run the command, click the sensor in the simulator, drag the light slider to **dark first, then bright**, and copy the printed values into `config/wokwi.yaml`.
+   ```
+   python -m smarte calibrate --port rfc2217://localhost:4000 --seconds 30
+   ```
+3. Run the demo:
+   ```
+   python -m smarte run --demo --hours 720 --config config/wokwi.yaml --port rfc2217://localhost:4000 --open
+   ```
+   `--hours 720` keeps it running; without it the demo stops after one simulated day.
+   Put the browser **next to** VS Code, not on top of it. If the dashboard says `forecast (no sensor reading yet)`, the simulator has gone quiet: make its tab visible, and after changing `diagram.json` restart it (`F1` → **Wokwi: Restart Simulation**).
+4. Open the **admin panel** at http://localhost:8000/admin to steer the outside world (below).
+
+The circuit is a reduced house: **washer** (white, D9), **heat pump** (red, D10), **water heater** (orange, D13), **selling to the grid** (green, D11) and the light sensor on A0, which is the sun. The sketch still drives every channel; the rest just isn't wired in the simulator.
+
+Differences from the physical house: the board is a classic Uno (no LED matrix), the washer is an LED (brighter = faster) because Wokwi has no DC motor, and the sensor module reads *lower* when brighter. That is why it has its own `config/wokwi.yaml`, which extends `germany.yaml` and only changes the sensor values.
+
+## Admin panel
+
+http://localhost:8000/admin works with every run that has the dashboard, with or without Wokwi. **Auto** hands a factor back to the program; **Reset all to auto** does that for all of them.
+
+| Control | What it does |
+|---|---|
+| Sun | replaces the photo sensor |
+| Outside temp. | replaces the forecast temperature |
+| Buying / selling price | the price now and for the next 3 hours, while later hours keep their real prices so the planner can still tell expensive from cheap. Below 0 the panels are throttled |
+| Someone home? | Routine / Home / Away |
+| Time (demo only) | pause, change the speed, or jump to morning / noon / evening / night. A jump skips ahead without ageing the house: temperatures and money stay as they were |
 
 ## Files
 
@@ -99,5 +144,6 @@ smarte/weather.py     Open-Meteo + offline curves     smarte/prices.py      aWAT
 smarte/planner.py     36 h plan                       smarte/controller.py  decision every tick
 smarte/runner.py      main loop                       smarte/dashboard.*    browser dashboard
 smarte/arduino.py     serial protocol + simulator     arduino/              Arduino sketch
+smarte/admin.html     admin panel (/admin)            diagram.json, wokwi.toml   Wokwi simulator
 ```
 Every decision is logged to `smarte_log.sqlite` (table `decisions_v2`, column `reason`).

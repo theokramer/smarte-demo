@@ -1,0 +1,7 @@
+# Germany, but with the photo sensor of the Wokwi simulator (it reads LOWER when brighter).
+# Keeps germany.yaml calibrated for the physical house.
+extends: germany.yaml
+
+sensor:                     # python -m smarte calibrate --port rfc2217://localhost:4000
+  dark_raw: 560
+  bright_raw: 8

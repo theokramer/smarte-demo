@@ -57,7 +57,7 @@ python -m smarte calibrate --port <port>              # photo sensor dark/bright
 ### Known status
 - Live APIs (Open-Meteo, aWATTar) were never reachable from the environment the code was written in; clients follow
   the documented formats and are tested with sample responses. Check them on the first real run (`python -m smarte plan`).
-- The sketch was never compiled (no compiler available there) — compile it and fix anything that comes up.
+- The sketch compiles for `arduino:avr:uno` with arduino-cli and runs in Wokwi. Not yet compiled for the UNO R4 WiFi.
 - California prices in the config are illustrative.
 
 ## NEXT TASK: Wokwi simulation connected to this program

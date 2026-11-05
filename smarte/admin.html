@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartE Admin</title>
+<style>
+  :root {
+    --bg: #F5F5EF; --card: #FFFFFF; --ink: #20251F; --muted: #747970; --line: #E2E5DB;
+    --green: #527346; --green-l: #DDE9D2; --sun: #E6BA4B; --sun-l: #F9F0CD; --terra: #A56C59; --terra-l: #EEDDD5;
+    --cold: #6E9BC9;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; padding: 18px 24px 6px; }
+  h1 { font-size: 21px; font-weight: 600; margin: 0; }
+  .time { font-size: 21px; font-variant-numeric: tabular-nums; }
+  .spacer { flex: 1; }
+  a { color: var(--green); }
+  main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; padding: 8px 24px 24px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 8px 16px 16px; } header { padding: 16px 16px 4px; } }
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .card { background: var(--card); border-radius: 20px; padding: 18px; border: 1px solid var(--line); }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+  .row { display: grid; grid-template-columns: 112px minmax(0, 1fr) 96px 58px; gap: 4px 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+  .row:first-of-type { border-top: 0; }
+  .row label { font-size: 14px; }
+  .row input { width: 100%; height: 26px; margin: 0; }
+  .row .hint { grid-column: 2 / -1; font-size: 12px; color: var(--muted); }
+  .val { font-size: 14px; text-align: right; font-variant-numeric: tabular-nums; }
+  @media (max-width: 480px) {
+    .row { grid-template-columns: minmax(0, 1fr) auto auto; }
+    .row input { grid-column: 1 / -1; grid-row: 2; }
+    .row .hint { grid-column: 1 / -1; }
+  }
+  #sun { accent-color: var(--sun); } #temp { accent-color: var(--terra); }
+  #buy { accent-color: var(--terra); } #sell { accent-color: var(--green); }
+  button { font: inherit; font-size: 14px; cursor: pointer; color: var(--ink); }
+  button.auto, button.plain { border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 5px 10px; }
+  button.auto.on { background: var(--green); color: #fff; border-color: var(--green); }
+  .seg { display: inline-flex; flex-wrap: wrap; background: var(--bg); border-radius: 12px; padding: 3px; gap: 3px; }
+  .seg button { border: 0; background: transparent; padding: 6px 12px; border-radius: 9px; color: var(--muted); }
+  .seg button.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .jumps { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .why { font-size: 17px; line-height: 1.4; margin: 0 0 14px; }
+  .leds { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .led { display: flex; align-items: center; gap: 10px; background: var(--bg); border-radius: 14px; padding: 10px 12px; font-size: 14px; }
+  .led i { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--line); }
+  .led.on i { background: var(--c); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 25%, transparent); }
+  .facts { margin: 14px 0 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #lost { display: none; margin: 0 24px; padding: 10px 14px; border-radius: 12px; background: var(--terra-l); color: var(--terra); font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SmartE admin</h1><span class="time" id="time">–</span>
+  <span class="spacer"></span>
+  <a href="/">Dashboard</a>
+  <button class="plain" id="reset">Reset all to auto</button>
+</header>
+<p id="lost">Lost connection to the SmartE program. Is it still running?</p>
+<main>
+  <div class="col">
+    <section class="card">
+      <h2>Outside world</h2>
+      <div class="row"><label for="sun">Sun</label><input id="sun" type="range" min="0" max="100"><span class="val" id="sunV"></span><button class="auto" data-k="sun">Auto</button>
+        <span class="hint" id="sunH"></span></div>
+      <div class="row"><label for="temp">Outside temp.</label><input id="temp" type="range" min="-15" max="40"><span class="val" id="tempV"></span><button class="auto" data-k="temp">Auto</button>
+        <span class="hint">Auto follows the weather forecast</span></div>
+      <div class="row"><label for="buy">Buying price</label><input id="buy" type="range" min="-10" max="80"><span class="val" id="buyV"></span><button class="auto" data-k="buy">Auto</button>
+        <span class="hint">Applies now and for the next 3 hours</span></div>
+      <div class="row"><label for="sell">Selling price</label><input id="sell" type="range" min="-10" max="40"><span class="val" id="sellV"></span><button class="auto" data-k="sell">Auto</button>
+        <span class="hint">Below 0, the panels are throttled instead of selling</span></div>
+      <div class="row"><label>Someone home?</label>
+        <span class="seg" id="homeSeg" style="grid-column: 2 / -1; justify-self: start"><button data-v="auto">Routine</button><button data-v="1">Home</button><button data-v="0">Away</button></span></div>
+    </section>
+    <section class="card" id="timeCard">
+      <h2>Time</h2>
+      <span class="seg" id="speedSeg"><button data-v="0">Pause</button><button data-v="144">1 day = 10 min</button><button data-v="480">1 day = 3 min</button></span>
+      <div class="jumps" id="jumps">
+        <button class="plain" data-v="07:00">Morning 07:00</button><button class="plain" data-v="12:00">Noon 12:00</button>
+        <button class="plain" data-v="18:00">Evening 18:00</button><button class="plain" data-v="23:00">Night 23:00</button>
+      </div>
+    </section>
+  </div>
+  <div class="col">
+    <section class="card">
+      <h2>What the house does now</h2>
+      <p class="why" id="why">Waiting for the first decision…</p>
+      <div class="leds">
+        <div class="led" id="ledWasher" style="--c: var(--cold)"><i></i>Washer</div>
+        <div class="led" id="ledHeat" style="--c: #C9503C"><i></i>Heat pump</div>
+        <div class="led" id="ledWater" style="--c: #E08A2E"><i></i>Water heater</div>
+        <div class="led" id="ledSell" style="--c: var(--green)"><i></i>Selling to grid</div>
+      </div>
+      <p class="facts" id="facts"></p>
+    </section>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const post = (k, v) => fetch(`/${k}?value=${encodeURIComponent(v)}`, { method: "POST" });
+const held = {};   // sliders being dragged: don't overwrite them from the server
+const ct = (eur, cur) => `${Math.round(eur * 100)} ${cur === "€" ? "ct" : "¢"}`;
+
+function slider(id, value, label, auto) {
+  if (!held[id]) { $(id).value = value; $(id + "V").textContent = (auto ? "auto · " : "") + label; }
+}
+
+function draw(s) {
+  $("lost").style.display = "none";
+  $("time").textContent = s.time;
+  $("why").textContent = s.reason;
+  const o = s.overrides, sunPct = Math.round(s.solar_kw / s.peak_kw * 100);
+  slider("sun", sunPct, sunPct + "%", o.sun == null);
+  slider("temp", Math.round(s.temps.out), s.temps.out + " °C", o.temp == null);
+  slider("buy", Math.round(s.buy * 100), ct(s.buy, s.currency), o.buy == null);
+  slider("sell", Math.round(s.sell * 100), ct(s.sell, s.currency), o.sell == null);
+  $("sunH").textContent = "Auto uses: " + (o.sun == null ? s.sun_source : "the photo sensor");
+  document.querySelectorAll("button.auto").forEach(b => b.classList.toggle("on", o[b.dataset.k] == null));
+  const hv = o.home == null ? "auto" : o.home ? "1" : "0";
+  document.querySelectorAll("#homeSeg button").forEach(b => b.classList.toggle("on", b.dataset.v === hv));
+  $("timeCard").hidden = !s.can_steer_time;
+  document.querySelectorAll("#speedSeg button").forEach(b => b.classList.toggle("on", Math.round(s.speed) === +b.dataset.v));
+  const c = s.circuit;
+  $("ledWasher").classList.toggle("on", c.washer > 0);
+  $("ledHeat").classList.toggle("on", c.heat_pump);
+  $("ledWater").classList.toggle("on", c.water);
+  $("ledSell").classList.toggle("on", c.selling);
+  $("facts").textContent = `Sun ${s.solar_kw} kW · House uses ${s.use_kw} kW · Inside ${s.temps.in} °C · Tank ${s.temps.tank} °C · `
+    + (s.people.home ? "Someone home" : "Nobody home");
+}
+
+async function poll() {
+  try { const s = await (await fetch("/state")).json(); if (s.ready) draw(s); }
+  catch (e) { $("lost").style.display = "block"; }
+  setTimeout(poll, 500);
+}
+
+const scale = { sun: 0.01, temp: 1, buy: 0.01, sell: 0.01 };
+const shown = { sun: v => v + "%", temp: v => v + " °C", buy: v => v + " ct", sell: v => v + " ct" };
+for (const k of Object.keys(scale)) {
+  $(k).addEventListener("input", e => { held[k] = true; $(k + "V").textContent = shown[k](e.target.value); post(k, e.target.value * scale[k]); });
+  $(k).addEventListener("change", () => setTimeout(() => held[k] = false, 800));
+}
+document.querySelectorAll("button.auto").forEach(b => b.addEventListener("click", () => post(b.dataset.k, "auto")));
+document.querySelectorAll("#homeSeg button").forEach(b => b.addEventListener("click", () => post("home", b.dataset.v)));
+document.querySelectorAll("#speedSeg button").forEach(b => b.addEventListener("click", () => post("speed", b.dataset.v)));
+document.querySelectorAll("#jumps button").forEach(b => b.addEventListener("click", () => post("jump", b.dataset.v)));
+$("reset").addEventListener("click", () => post("reset", "auto"));
+poll();
+</script>
+</body>
+</html>

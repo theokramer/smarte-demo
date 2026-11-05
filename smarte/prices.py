@@ -129,6 +129,14 @@ class PriceBook:
         self.spot_source = "none"
         self._imp_sched = Schedule(self.imp) if self.imp["mode"] == "schedule" else None
         self._exp_sched = Schedule(self.exp) if self.exp["mode"] == "schedule" else None
+        # admin panel: "the price is X right now". Only near-term hours change, so the planner can
+        # still tell expensive hours from cheap ones. The runner keeps moving override_until forward.
+        self.buy_override: float | None = None
+        self.sell_override: float | None = None
+        self.override_until: datetime | None = None
+
+    def _overridden(self, value: float | None, t: datetime) -> bool:
+        return value is not None and self.override_until is not None and t <= self.override_until
 
     @property
     def needs_spot(self) -> bool:
@@ -162,6 +170,8 @@ class PriceBook:
         return self.spot.at(t) if len(self.spot) else None
 
     def buy(self, t: datetime) -> float:
+        if self._overridden(self.buy_override, t):
+            return self.buy_override
         mode = self.imp["mode"]
         if mode == "fixed":
             return float(self.imp["fixed"])
@@ -175,6 +185,8 @@ class PriceBook:
         raise ValueError(f"unknown import mode {mode}")
 
     def sell(self, t: datetime) -> float:
+        if self._overridden(self.sell_override, t):
+            return self.sell_override
         mode = self.exp["mode"]
         if mode == "none":
             return 0.0

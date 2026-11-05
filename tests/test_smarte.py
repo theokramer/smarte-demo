@@ -1,12 +1,17 @@
+import json
+import re
+from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
-from smarte.arduino import SimulatedLink, encode, sensor_to_kw
-from smarte.clock import DemoClock
+from smarte import __main__ as cli
+from smarte.arduino import SimulatedLink, calibration_range, encode, sensor_to_kw
+from smarte.clock import DemoClock, RealClock
 from smarte.config import load_config
 from smarte.controller import Controller, Outputs
+from smarte.dashboard import apply_control
 from smarte.house import (HouseState, Job, People, can_start, car_events, comfort_band, fixed_loads, is_home,
                           update_jobs)
 from smarte.planner import Plan, Planner
@@ -251,3 +256,132 @@ def test_full_day(cfg_name, date):
     assert all(r.state.jobs[a.name].state == "done" for a in cfg.appliances if a.name != "Dishwasher")
     assert coldest_home >= cfg.climate.heat_to - cfg.climate.tolerance - 0.3      # comfort kept
     assert r.state.tank_c >= cfg.water.min_c - 3
+
+
+def test_calibration_works_for_both_sensor_directions():
+    assert calibration_range([300, 40, 200, 900, 500]) == (40, 900)      # normal: dark reads low
+    assert calibration_range([250, 1016, 500, 8, 100]) == (1016, 8)      # Wokwi module: dark reads high
+
+
+def test_wokwi_config_only_changes_the_sensor():
+    cfg = load_config(ROOT / "config/wokwi.yaml")
+    assert cfg.sensor.dark_raw > cfg.sensor.bright_raw                   # low = bright in Wokwi
+    assert cfg.home == DE.home and cfg.solar == DE.solar and cfg.ev == DE.ev
+    assert sensor_to_kw(cfg.sensor.bright_raw, cfg.sensor.dark_raw, cfg.sensor.bright_raw, 6) == 6
+
+
+def test_wokwi_diagram_matches_the_sketch_pins():
+    sketch = (ROOT / "arduino/smarte_house/smarte_house.ino").read_text(encoding="utf-8")
+
+    def pins(name):
+        body = re.search(name + r"\[\]\s*=\s*\{(.*?)\}", sketch).group(1)
+        return [p.strip() for p in body.split(",")]
+
+    def pin(name):
+        return re.search(name + r"\s*=\s*(\w+);", sketch).group(1)
+
+    leds = dict(zip(["living", "kitchen", "office", "heatpump", "water", "dryer", "dishwasher", "home"],
+                    pins("ROOM_LED_PINS")))
+    wanted = {"heatpump": leds["heatpump"], "water": leds["water"], "sell": pin("GRID_SELL_PIN"),
+              "washer": pin("MOTOR_PIN")}             # the simulator shows a reduced house
+
+    d = json.loads((ROOT / "diagram.json").read_text(encoding="utf-8"))
+    ids = [p["id"] for p in d["parts"]]
+    assert len(ids) == len(set(ids))
+    wires = {frozenset(c[:2]) for c in d["connections"]}
+    assert all(end.split(":")[0] in ids for w in wires for end in w)
+    for name, arduino_pin in wanted.items():
+        assert frozenset({f"uno:{arduino_pin}", f"r_{name}:2"}) in wires, name
+        assert frozenset({f"r_{name}:1", f"led_{name}:A"}) in wires, name
+    assert frozenset({"sun:AO", f"uno:{pin('SENSOR_PIN')}"}) in wires
+
+    # every LED's cathode reaches ground through the chain of cathodes
+    grounded, changed = {e for w in wires for e in w if e.startswith("uno:GND")}, True
+    while changed:
+        changed = False
+        for w in wires:
+            if len(w & grounded) == 1:
+                grounded |= w
+                changed = True
+    assert all(f"led_{name}:C" in grounded for name in wanted)
+
+
+@pytest.mark.parametrize("values, expected", [([250, 250, 250], "barely changed"), ([1000, 500, 10], "dark_raw: 1000")])
+def test_calibrate_only_suggests_values_if_the_sensor_moved(monkeypatch, capsys, values, expected):
+    readings = iter(values * 1000)
+    link = SimpleNamespace(read_sensor=lambda now: next(readings), close=lambda: None)
+    monkeypatch.setattr(cli, "SerialLink", lambda port: link)
+    monkeypatch.setattr(cli.time, "sleep", lambda s: None)
+    ticks = iter(range(10 ** 6))
+    monkeypatch.setattr(cli.time, "time", lambda: next(ticks) * 0.1)
+    cli.cmd_calibrate(SimpleNamespace(port="x", seconds=1))
+    assert expected in capsys.readouterr().out
+
+
+def admin_runner():
+    cfg = load_config(ROOT / "config/germany.yaml")
+    start = datetime(2026, 11, 3, 10, 0, tzinfo=cfg.home.tz)
+    clock = DemoClock(cfg.home.tz, start, manual=True)
+    fc, pb = SolarForecast(cfg, offline=True), PriceBook(cfg, offline=True)
+    link = SimulatedLink(fc, cfg.sensor.dark_raw, cfg.sensor.bright_raw, cfg.solar.peak_kw)
+    r = Runner(cfg, clock, fc, pb, link, tick_real_s=0)
+    r.print = lambda *a: None
+    r.refresh_data(start, force=True)
+    return r, clock, start
+
+
+def test_admin_price_counts_for_the_next_hours_only():
+    r, clock, start = admin_runner()
+    normal_later = r.prices.buy(start + timedelta(hours=6))
+    apply_control(r, "buy", "0.9")
+    apply_control(r, "sell", "-0.05")
+    d = r.step()
+    assert (d.buy, d.sell) == (0.9, -0.05)
+    assert r.prices.buy(start + timedelta(hours=2)) == 0.9
+    assert r.prices.buy(start + timedelta(hours=6)) == normal_later
+    assert d.buy >= r.plan.expensive_price                     # the planner sees an expensive hour ...
+    assert r.plan.cheap_price < r.plan.expensive_price         # ... and can still tell hours apart
+    clock.advance(4 * 3600)
+    assert r.step().buy == 0.9                                 # holds until it is set back to auto
+    apply_control(r, "reset", "auto")
+    assert r.prices.buy_override is None and r.sun_override is None
+
+
+def test_admin_rejects_unknown_controls_and_bad_values():
+    r, _, _ = admin_runner()
+    with pytest.raises(KeyError):
+        apply_control(r, "moon", "1")
+    with pytest.raises(ValueError):
+        apply_control(r, "buy", "lots")
+
+
+def test_time_controls_need_the_demo_clock():
+    r, _, _ = admin_runner()
+    r.clock = RealClock(r.cfg.home.tz)
+    with pytest.raises(ValueError):
+        apply_control(r, "jump", "12:00")
+
+
+def test_pausing_stops_the_clock():
+    cfg = DE
+    start = datetime(2026, 11, 3, 10, 0, tzinfo=cfg.home.tz)
+    clock = DemoClock(cfg.home.tz, start)
+    clock.set_speed(0)
+    first = clock.now()
+    assert clock.now() == first and first >= start
+    clock.set_speed(480)
+    assert clock.speed == 480
+
+
+def test_jumping_in_time_does_not_age_the_house():
+    r, clock, start = admin_runner()
+    r.step()
+    clock.advance(60)
+    before = r.step()
+    inside, money = before.indoor_c, r.state.money
+    apply_control(r, "jump", "07:00")                          # 10:01 -> tomorrow 07:00
+    assert clock.now() == start.replace(hour=7) + timedelta(days=1)
+    d = r.step()
+    assert d.indoor_c == pytest.approx(inside, abs=0.01)
+    assert r.state.money == pytest.approx(money, abs=0.01)
+    assert r.last == clock.now()

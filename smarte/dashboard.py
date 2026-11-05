@@ -2,6 +2,7 @@
 
 Shows the virtual house and lets you override the sun (replaces the photo sensor), the outdoor
 temperature and whether someone is home — so every situation can be tested without hardware.
+http://localhost:8000/admin also steers electricity prices and the clock.
 """
 from __future__ import annotations
 
@@ -12,6 +13,41 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 HTML = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
+ADMIN_HTML = (Path(__file__).parent / "admin.html").read_text(encoding="utf-8")
+
+
+def apply_control(runner, key: str, value: str) -> None:
+    """One change from the dashboard or admin panel. 'auto' hands the factor back to the program.
+
+    Raises KeyError for an unknown control, ValueError for a value it can't use.
+    """
+    auto = value == "auto"
+    if key == "sun":
+        runner.sun_override = None if auto else max(0.0, min(1.0, float(value)))
+    elif key == "temp":
+        runner.temp_override = None if auto else max(-20.0, min(45.0, float(value)))
+        runner.request_replan()
+    elif key == "home":
+        runner.home_override = None if auto else value == "1"
+        runner.request_replan()
+    elif key == "buy":
+        runner.prices.buy_override = None if auto else max(-0.5, min(2.0, float(value)))
+        runner.request_replan()
+    elif key == "sell":
+        runner.prices.sell_override = None if auto else max(-0.5, min(2.0, float(value)))
+        runner.request_replan()
+    elif key in ("speed", "jump"):
+        if not hasattr(runner.clock, "jump_to"):
+            raise ValueError("time can only be steered in demo mode")
+        if key == "jump":
+            runner.jump_to(value)
+        else:
+            runner.clock.set_speed(max(0.0, min(5000.0, float(value))))
+    elif key == "reset":
+        for k in ("sun", "temp", "home", "buy", "sell"):
+            apply_control(runner, k, "auto")
+    else:
+        raise KeyError(key)
 
 
 def snapshot(runner) -> dict:
@@ -51,7 +87,11 @@ def snapshot(runner) -> dict:
         "buy": d.buy, "sell": d.sell, "money": round(st.money, 2),
         "reason": d.reason,
         "notes": plan.notes if plan else [],
-        "overrides": {"sun": runner.sun_override, "temp": runner.temp_override, "home": runner.home_override},
+        "overrides": {"sun": runner.sun_override, "temp": runner.temp_override, "home": runner.home_override,
+                      "buy": runner.prices.buy_override, "sell": runner.prices.sell_override},
+        "can_steer_time": hasattr(runner.clock, "jump_to"),
+        "circuit": {"washer": o.motor, "heat_pump": bool(c and o.leds.get(c.led)),
+                    "water": bool(cfg.water and o.leds.get(cfg.water.led)), "selling": o.grid == "S"},
         "sun_source": runner.sun_source,
         "history": runner.history[-120:],
         "sources": f"Weather: {runner.forecast.source} · Prices: {runner.prices.describe()}",
@@ -74,6 +114,8 @@ def start_dashboard(runner, port: int = 8000) -> str:
             path = urlparse(self.path).path
             if path == "/":
                 self._send(200, HTML.encode(), "text/html; charset=utf-8")
+            elif path == "/admin":
+                self._send(200, ADMIN_HTML.encode(), "text/html; charset=utf-8")
             elif path == "/state":
                 self._send(200, json.dumps(snapshot(runner)).encode(), "application/json")
             else:
@@ -82,16 +124,12 @@ def start_dashboard(runner, port: int = 8000) -> str:
         def do_POST(self):
             u = urlparse(self.path)
             v = parse_qs(u.query).get("value", ["auto"])[0]
-            if u.path == "/sun":
-                runner.sun_override = None if v == "auto" else max(0.0, min(1.0, float(v)))
-            elif u.path == "/temp":
-                runner.temp_override = None if v == "auto" else max(-20.0, min(45.0, float(v)))
-                runner.request_replan()
-            elif u.path == "/home":
-                runner.home_override = None if v == "auto" else v == "1"
-                runner.request_replan()
-            else:
+            try:
+                apply_control(runner, u.path.lstrip("/"), v)
+            except KeyError:
                 return self._send(404, b"not found", "text/plain")
+            except ValueError as e:
+                return self._send(400, str(e).encode(), "text/plain")
             self._send(200, b"ok", "text/plain")
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)

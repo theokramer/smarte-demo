@@ -7,13 +7,14 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from .arduino import sensor_to_kw
-from .config import Config
+from .config import Config, hhmm_to_time
 from .controller import Controller, Decision
 from .house import HouseState
 from .planner import Plan, Planner
 from .prices import PriceBook
 from .weather import SolarForecast
 
+PRICE_OVERRIDE_HOURS = timedelta(hours=3)   # how far ahead an admin price counts
 GRID = {"B": "BUY ", "S": "SELL", "O": "----"}
 
 
@@ -42,6 +43,20 @@ class Runner:
         self.sun_source = "starting"
         self.history: list[dict] = []
         self._replan = True
+        self._jumped = False
+        self._skipped = timedelta(0)                   # simulated time skipped by jump_to
+
+    def jump_to(self, hhmm: str) -> None:
+        """Skip to the next time this clock time comes up. The house doesn't age during the skip."""
+        t = hhmm_to_time(hhmm)
+        now = self.clock.now()
+        target = now.replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)
+        if target <= now:
+            target += timedelta(days=1)
+        self.clock.jump_to(target)
+        self._skipped += target - now
+        self._jumped = True
+        self._replan = True
 
     def request_replan(self) -> None:
         self._replan = True
@@ -57,8 +72,11 @@ class Runner:
 
     def step(self) -> Decision:
         now = self.clock.now()
+        if self._jumped:
+            self.last, self._jumped = None, False
         dt_h = 0.0 if self.last is None else max(0.0, (now - self.last).total_seconds() / 3600)
         self.last = now
+        self.prices.override_until = now + PRICE_OVERRIDE_HOURS
         self.refresh_data(now)
 
         raw = self.link.read_sensor(now)
@@ -119,7 +137,7 @@ class Runner:
         self.refresh_data(start, force=True)
         self.print(f"Weather: {self.forecast.source} · Prices: {self.prices.describe()}")
         try:
-            while sim_hours is None or self.clock.now() - start < timedelta(hours=sim_hours):
+            while sim_hours is None or self.clock.now() - start - self._skipped < timedelta(hours=sim_hours):
                 self.step()
                 if fast:
                     self.clock.advance(fast_step_s)

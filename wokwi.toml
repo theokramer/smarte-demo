@@ -1,0 +1,7 @@
+# Wokwi for VS Code: runs the compiled sketch and forwards its serial port to the Python program.
+# Build first: arduino-cli compile --fqbn arduino:avr:uno --output-dir build arduino/smarte_house
+[wokwi]
+version = 1
+firmware = "build/smarte_house.ino.hex"
+elf = "build/smarte_house.ino.elf"
+rfc2217ServerPort = 4000

@@ -48,6 +48,16 @@ def sensor_to_kw(raw: float, dark: int, bright: int, peak_kw: float) -> float:
     return round(max(0.0, min(1.0, x)) * peak_kw, 3)
 
 
+def calibration_range(readings: list[float]) -> tuple[int, int]:
+    """(dark_raw, bright_raw) from readings taken while going dark first, then bright.
+
+    Some sensors read LOWER when brighter, so the extreme that was reached first is the dark one.
+    """
+    lo, hi = min(readings), max(readings)
+    dark_first_is_low = readings.index(lo) <= readings.index(hi)
+    return (int(lo), int(hi)) if dark_first_is_low else (int(hi), int(lo))
+
+
 class SerialLink:
     """USB serial connection to the Arduino UNO R4 WiFi (works for any Arduino)."""
     sensor_name = "Arduino photo sensor"
