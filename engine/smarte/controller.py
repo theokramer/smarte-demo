@@ -16,12 +16,15 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from .config import Config
-from .house import (HouseState, can_start, car_events, comfort_band, fixed_loads, hvac_step, people, season,
-                    update_jobs, water_draws, cop)
+from .house import (HouseState, backup_needed, can_start, car_events, comfort_band, fixed_loads, hvac_step,
+                    next_departure, people, season, update_jobs, water_draws, cop)
 from .planner import Plan
 from .prices import PriceBook
 
 EPS = 0.05  # kW
+TANK_RESTART_K = 1.0  # a full tank takes spare sun again only after cooling this much (no flicker at the top)
+TANK_MARGIN_K = 0.5   # left above the minimum after a shower
+LAST_CALL_H = 0.5     # the car starts its must-charge this long before it would be too late
 
 
 @dataclass
@@ -127,7 +130,7 @@ class Controller:
         rest -= machines_kw
 
         # 3) heat pump / AC
-        climate_kw, hvac_mode = 0.0, "heat"
+        climate_kw, hvac_mode, backup_kw = 0.0, "heat", 0.0
         if cfg.climate:
             c, T = cfg.climate, state.indoor_c
             band, s = comfort_band(cfg, now, p, T, t_out), season(cfg, t_out)
@@ -143,6 +146,11 @@ class Controller:
                 climate_kw = c.max_kw if band.label == "getting ready for you" else max(0.5, hold(band.lo + 0.3, "heat"))
                 devices["Heat pump"] = (f"warming up the house for you ({T:.1f} °C)" if band.label == "getting ready for you"
                                          else f"heating — keeping at least {band.lo:.1f} °C ({band.label})")
+                if band.label in ("comfort", "getting ready for you"):
+                    backup_kw = backup_needed(cfg, T, t_out, band.lo + 0.3, band.hours_left)
+                    if backup_kw > 0:
+                        climate_kw = c.max_kw + backup_kw
+                        devices["Heat pump"] += " — too cold for it alone, backup heater on"
             elif T > band.hi:
                 hvac_mode = "cool"
                 climate_kw = c.max_kw if band.label == "getting ready for you" else max(0.5, hold(band.hi - 0.3, "cool"))
@@ -188,18 +196,26 @@ class Controller:
         water_kw = 0.0
         if cfg.water:
             w, Tw = cfg.water, state.tank_c
-            next_draw = None
-            for at, _kwh in w.draws:
+            storing = False
+            next_draw, draw_kwh = None, 0.0
+            for at, kwh in w.draws:
                 d = now.replace(hour=at.hour, minute=at.minute, second=0, microsecond=0)
                 d = d if d > now else d + timedelta(days=1)
-                next_draw = d if next_draw is None or d < next_draw else next_draw
+                if next_draw is None or d < next_draw:
+                    next_draw, draw_kwh = d, kwh
+            # warm enough that the shower doesn't take the tank below its minimum
+            ready_c = max(w.normal_c, w.min_c + TANK_MARGIN_K + draw_kwh / w.tank_kwh_per_k)
+            heat_up_h = max(0.0, ready_c - Tw) * w.tank_kwh_per_k / w.kw
+            last_call = next_draw is not None and (next_draw - now) <= timedelta(hours=heat_up_h + 0.25)
             if Tw < w.min_c:
                 water_kw = w.kw
                 devices["Water heater"] = f"heating — {Tw:.0f} °C is below the minimum {w.min_c:.0f} °C"
-            elif rest > 0.3 and Tw < w.max_c:
+            elif rest > 0.3 and Tw < w.max_c and (state.water_storing or Tw <= w.max_c - TANK_RESTART_K):
                 water_kw = min(w.kw, rest)
+                storing = True
                 devices["Water heater"] = f"storing spare sun as hot water ({Tw:.0f} → {w.max_c:.0f} °C)"
-            elif next_draw and next_draw - now <= timedelta(hours=3) and Tw < w.normal_c and buy < plan.expensive_price:
+            elif next_draw and Tw < ready_c and (last_call or (next_draw - now <= timedelta(hours=3)
+                                                               and buy < plan.expensive_price)):
                 water_kw = w.kw
                 devices["Water heater"] = f"heating for {next_draw:%H:%M} ({Tw:.0f} °C)"
             elif Tw < w.normal_c and buy <= plan.cheap_price:
@@ -207,6 +223,7 @@ class Controller:
                 devices["Water heater"] = f"heating in a cheap hour ({Tw:.0f} °C)"
             else:
                 devices["Water heater"] = f"off — {Tw:.0f} °C in the tank"
+            state.water_storing = storing
             if w.led:
                 leds[w.led] = water_kw > EPS
         rest -= water_kw
@@ -224,12 +241,13 @@ class Controller:
                     why.append(f"spare {rest:.1f} kW → car (worth {cur}{plan.keep_value:.3f} later vs {cur}{sell:.3f} now)"
                                if sell > 0 else f"spare {rest:.1f} kW → car (selling pays nothing now)")
             left = rest - charge
-            if left > EPS:
-                if sell < 0:
-                    curtail = left
+            if not self.prices.export_allowed(now):
+                curtail = left
+                if left > EPS:
                     why.append(f"price negative → panels throttled by {left:.1f} kW")
-                else:
-                    exp = left
+            else:
+                exp = left
+                if left > EPS:
                     why.append(f"selling {left:.1f} kW at {cur}{sell:.3f}")
         else:
             deficit = -rest
@@ -240,10 +258,15 @@ class Controller:
             if imp > EPS:
                 why.append(f"buying {imp:.1f} kW at {cur}{buy:.3f}")
         if plugged and discharge == 0 and room_kwh > 0.01:
-            need = ev.needed_soc_at_departure * ev.capacity_kwh - soc
-            if (need > 0 and buy <= plan.grid_charge_threshold) or buy <= 0:
+            need = ev.needed_soc_at_departure * ev.capacity_kwh - soc - charge * ev.efficiency * dt_h
+            leaves = next_departure(cfg, now)
+            last_call = need > 0 and leaves is not None and (leaves - now) <= timedelta(
+                hours=need / (ev.max_charge_kw * ev.efficiency) + LAST_CALL_H)
+            if (need > 0 and buy <= plan.grid_charge_threshold) or buy <= 0 or last_call:
                 extra = min(ev.max_charge_kw - charge, room_kwh / ev.efficiency / dt)
-                if extra > EPS:
+                if buy > 0:
+                    extra = min(extra, need / ev.efficiency / dt)   # from the grid: only what the trip needs
+                if extra > EPS or (last_call and extra > 0):
                     charge += extra
                     imp += extra
                     why.append(f"car needs {ev.needed_soc_at_departure:.0%} for the next trip → +{extra:.1f} kW from the grid "
@@ -256,7 +279,8 @@ class Controller:
 
         # --- physics + bookkeeping
         if cfg.climate:
-            state.indoor_c = hvac_step(cfg, state.indoor_c, t_out, climate_kw, hvac_mode, solar_kw, dt_h)
+            state.indoor_c = hvac_step(cfg, state.indoor_c, t_out, climate_kw - backup_kw, hvac_mode, solar_kw, dt_h,
+                                       backup_kw)
         if cfg.water:
             state.tank_c = max(15.0, state.tank_c + (water_kw - cfg.water.loss_kw) * dt_h / cfg.water.tank_kwh_per_k)
         if ev:
@@ -266,7 +290,7 @@ class Controller:
         house_kw = fixed_kw + machines_kw + climate_kw + water_kw
         for k, v in (("solar", solar_kw - curtail), ("bought", imp), ("sold", exp), ("ev_in", charge), ("ev_out", discharge),
                      ("curtailed", curtail), ("house", house_kw), ("climate", climate_kw), ("water", water_kw),
-                     ("machines", machines_kw)):
+                     ("machines", machines_kw), ("backup", backup_kw)):
             e[k] += v * dt_h
 
         if cfg.home_led:

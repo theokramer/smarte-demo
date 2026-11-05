@@ -203,5 +203,14 @@ class PriceBook:
             return round(spot - float(self.exp.get("spot_fee_per_kwh", 0.0)), 4)  # can be negative!
         raise ValueError(f"unknown export mode {mode}")
 
+    def export_allowed(self, t: datetime) -> bool:
+        """No feeding in at a negative price, even if the tariff still pays 0: the grid has too much already."""
+        if self.sell(t) < 0:
+            return False
+        if self._overridden(self.sell_override, t):
+            return True
+        spot = self.spot_at(t)
+        return spot is None or spot >= 0
+
     def describe(self) -> str:
         return f"buy: {self.imp['mode']}, sell: {self.exp['mode']}, exchange data: {self.spot_source}"

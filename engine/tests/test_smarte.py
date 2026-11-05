@@ -30,6 +30,36 @@ def de(y, m, d, h, mi=0):
     return datetime(y, m, d, h, mi, tzinfo=TZ)
 
 
+def fixture(name):
+    return json.loads((ROOT / "tests/fixtures" / name).read_text(encoding="utf-8"))
+
+
+# ---------- real API responses ----------
+
+def test_real_open_meteo_forecast_response():
+    solar, clouds, temps = parse_open_meteo(fixture("open_meteo_forecast_potsdam.json"), DE)
+    assert len(solar) == len(clouds) == 48 and len(temps) == 48
+    assert solar.at(de(2026, 11, 5, 3)) == 0                                # night
+    assert 1 < solar.at(de(2026, 11, 5, 11, 30)) < DE.solar.peak_kw         # a sunny November noon
+    assert -20 < temps.at(de(2026, 11, 5, 12)) < 25
+
+
+def test_open_meteo_stamps_use_the_offset_of_the_response():
+    data = fixture("open_meteo_archive_2026-06-20_requested_in_november.json")
+    assert data["utc_offset_seconds"] == 3600                               # Berlin is +2 in June
+    solar, _, _ = parse_open_meteo(data, DE)
+    first_light = next(s for s in solar.steps if s.value > 0)
+    assert first_light.start.astimezone(TZ) == de(2026, 6, 20, 5)           # sunrise there is ~04:45 summer time
+    assert solar.at(de(2026, 6, 20, 4, 30)) == 0
+
+
+def test_real_awattar_response():
+    spot = parse_awattar(fixture("awattar_marketdata.json"))
+    assert len(spot) == 48
+    assert spot.at(de(2026, 11, 5, 18)) == pytest.approx(0.32299, abs=0.2)  # Eur/MWh became €/kWh
+    assert all(a.end == b.start for a, b in zip(spot.steps, spot.steps[1:]))
+
+
 # ---------- routine / who is home ----------
 
 def test_routine_weekday_vs_weekend():

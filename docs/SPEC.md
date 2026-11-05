@@ -503,4 +503,4 @@ VPP/grid-operator features. Keep interfaces ready, don't build them.
   exchange prices for new systems (Solarspitzengesetz); household price ≈ 35 ct fixed or dynamic (spot + fees + VAT).
 - CA: PG&E average export ≈ 3.9 ¢ (Net Billing), average residential import ≈ 39 ¢, peak 4–9 pm (illustrative schedules).
 - Defaults: 6 kWp south-facing, 60 kWh EV (bidirectional), 200 l water tank, heat pump 2.5 kW el., washer 2 kW/90 min,
-  dryer 2.5 kW/75 min, dishwasher 1.8 kW/120 min.
+  dryer 2.5 kW/75 min, dishwasher 1.8 kW/120 min. DE heat pump has a 3 kW electric backup heater (below about −9 °C the heat pump alone can't hold 20 °C).

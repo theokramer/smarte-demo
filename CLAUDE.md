@@ -60,8 +60,8 @@ python -m smarte calibrate --port <port>              # photo sensor dark/bright
 ```
 
 ### Known status
-- Live APIs (Open-Meteo, aWATTar) were never reachable from the environment the code was written in; clients follow
-  the documented formats and are tested with sample responses. Check them on the first real run (`python -m smarte plan`).
+- Live APIs (Open-Meteo, aWATTar) checked on 2026-11-05; real responses are fixtures in `engine/tests/fixtures/`.
+  Open-Meteo uses one fixed UTC offset per response, so always read `utc_offset_seconds`.
 - The sketch compiles for `arduino:avr:uno` with arduino-cli and runs in Wokwi. Not yet compiled for the UNO R4 WiFi.
 - California prices in the config are illustrative.
 

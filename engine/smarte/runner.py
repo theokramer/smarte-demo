@@ -16,11 +16,28 @@ from .weather import SolarForecast
 
 PRICE_OVERRIDE_HOURS = timedelta(hours=3)   # how far ahead an admin price counts
 GRID = {"B": "BUY ", "S": "SELL", "O": "----"}
+SUN_MODES = ("sensor", "script", "blend")
+
+
+def sun_now(mode: str, script_kw: float, raw: Optional[float], dark: int, bright: int, peak_kw: float) -> tuple[float, str]:
+    """Where the sun comes from: the script, the photo sensor, or the script dimmed by the sensor."""
+    if mode == "script":
+        return script_kw, "script"
+    if mode == "blend":
+        brightness = 1.0 if raw is None else sensor_to_kw(raw, dark, bright, 1.0)
+        return round(script_kw * brightness, 3), "blend"
+    if raw is None:
+        return script_kw, "forecast (no sensor reading yet)"
+    return sensor_to_kw(raw, dark, bright, peak_kw), "photo sensor"
 
 
 class Runner:
     def __init__(self, cfg: Config, clock, forecast: SolarForecast, prices: PriceBook, link,
-                 logbook=None, tick_real_s: float = 1.0, printer=print, status_every_min: Optional[int] = None):
+                 logbook=None, tick_real_s: float = 1.0, printer=print, status_every_min: Optional[int] = None,
+                 sun_mode: str = "sensor"):
+        if sun_mode not in SUN_MODES:
+            raise ValueError(f"unknown sun mode {sun_mode}")
+        self.sun_mode = sun_mode
         self.cfg, self.clock, self.forecast, self.prices, self.link = cfg, clock, forecast, prices, link
         self.logbook = logbook
         self.tick_real_s = tick_real_s
@@ -83,14 +100,15 @@ class Runner:
         if self.sun_override is not None:
             solar_kw = round(self.sun_override * self.cfg.solar.peak_kw, 3)
             self.sun_source = "dashboard slider"
-        elif raw is None:
-            solar_kw = self.forecast.solar_kw(now)
-            self.sun_source = "forecast (no sensor reading yet)"
         else:
             s = self.cfg.sensor
-            solar_kw = sensor_to_kw(raw, s.dark_raw, s.bright_raw, self.cfg.solar.peak_kw)
-            self.sun_source = getattr(self.link, "sensor_name", "photo sensor")
-        t_out = self.temp_override if self.temp_override is not None else self.forecast.temperature(now)
+            if self.sun_mode != "sensor" and getattr(self.link, "follows_forecast", False):
+                raw = None                             # it only echoes the forecast: don't apply the sun twice
+            solar_kw, self.sun_source = sun_now(self.sun_mode, self.forecast.actual_solar_kw(now), raw,
+                                                s.dark_raw, s.bright_raw, self.cfg.solar.peak_kw)
+            if raw is not None and self.sun_mode == "sensor":
+                self.sun_source = getattr(self.link, "sensor_name", "photo sensor")
+        t_out = self.temp_override if self.temp_override is not None else self.forecast.actual_temperature(now)
 
         if self._replan or self.plan is None or now - self.plan.made_at >= timedelta(minutes=15):
             self.plan = self.planner.plan(now, self.state, self.home_override)

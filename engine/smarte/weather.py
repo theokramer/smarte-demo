@@ -49,8 +49,14 @@ def parse_open_meteo(data: dict, cfg: Config) -> tuple[StepSeries, StepSeries, S
 
     Open-Meteo radiation values are the mean of the *preceding* hour,
     so the value stamped 13:00 belongs to 12:00–13:00.
+
+    Stamps are local times, but with ONE fixed offset for the whole response (`utc_offset_seconds`, the
+    offset in force when you ask). A June day requested in November comes back one hour off Berlin
+    summer time, so the stamps must be read with that offset, not with the home's time zone.
     """
     tz = cfg.home.tz
+    if "utc_offset_seconds" in data:
+        tz = timezone(timedelta(seconds=data["utc_offset_seconds"]))
     h = data["hourly"]
     solar, clouds, temps = [], [], []
     for i, ts in enumerate(h["time"]):
@@ -154,6 +160,13 @@ class SolarForecast:
     def solar_kw(self, t: datetime) -> float:
         v = self.solar.at(t)
         return v if v is not None else 0.0
+
+    def actual_solar_kw(self, t: datetime) -> float:
+        """What the sun really does. Equal to the forecast here; a scenario adds surprises."""
+        return self.solar_kw(t)
+
+    def actual_temperature(self, t: datetime) -> float:
+        return self.temperature(t)
 
     def temperature(self, t: datetime) -> float:
         v = self.temps.at(t)

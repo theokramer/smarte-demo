@@ -103,6 +103,7 @@ class DayRoutine:
     sleep: time
     leave: Optional[time] = None
     back: Optional[time] = None
+    car_stays: bool = False           # an outing on foot: people leave, the car stays plugged in
 
 
 @dataclass
@@ -145,6 +146,7 @@ class Climate:
     heat_capacity_kwh_per_k: float
     start_temp: float
     solar_gain: float
+    backup_kw: float = 0.0            # electric backup heater for when the heat pump can't keep up
 
 
 @dataclass
@@ -213,7 +215,8 @@ class Config:
 def _day(d: dict) -> DayRoutine:
     return DayRoutine(hhmm_to_time(d["wake"]), hhmm_to_time(d["sleep"]),
                       hhmm_to_time(d["leave"]) if d.get("leave") else None,
-                      hhmm_to_time(d["back"]) if d.get("back") else None)
+                      hhmm_to_time(d["back"]) if d.get("back") else None,
+                      d.get("car") == "home")
 
 
 def _merge(base: dict, over: dict) -> dict:
@@ -231,8 +234,9 @@ def _read_yaml(path: Path) -> dict:
     return _merge(_read_yaml(path.parent / parent), raw) if parent else raw
 
 
-def load_config(path: str | Path) -> Config:
-    raw = _read_yaml(Path(path))
+def load_config(path: str | Path, overrides: Optional[dict] = None) -> Config:
+    """`overrides` are merged over the file (a scenario changes the world this way)."""
+    raw = _merge(_read_yaml(Path(path)), overrides or {})
     r = raw["routine"]
     routine = Routine(_day(r["weekdays"]), _day(r["weekend"]),
                       [Window.parse(r["quiet_hours"])] if r.get("quiet_hours") else [],
@@ -252,7 +256,8 @@ def load_config(path: str | Path) -> Config:
             store_heat_up_to=float(c["store_heat_up_to"]), store_cold_down_to=float(c["store_cold_down_to"]),
             preheat_before_back_h=float(c.get("preheat_before_back_h", 2)),
             heat_loss_kw_per_k=float(b["heat_loss_kw_per_k"]), heat_capacity_kwh_per_k=float(b["heat_capacity_kwh_per_k"]),
-            start_temp=float(b["start_temp"]), solar_gain=float(b.get("solar_gain", 0.0)))
+            start_temp=float(b["start_temp"]), solar_gain=float(b.get("solar_gain", 0.0)),
+            backup_kw=float(c.get("backup_kw", 0.0)))
 
     water = None
     if raw.get("water_heater"):

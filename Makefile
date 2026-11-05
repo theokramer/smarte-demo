@@ -3,12 +3,13 @@ PY      := .venv/bin/python
 SKETCH  := demo/arduino/smarte_house
 BUILD   := demo/wokwi/build
 
-.PHONY: help setup test compile rehearse
+.PHONY: help setup test compile rehearse validate
 
 help:
 	@echo "make setup     create .venv, install the engine, install the Arduino core"
 	@echo "make test      run the tests"
 	@echo "make compile   compile the sketch for the Wokwi Uno"
+	@echo "make validate  run 365 days for Germany and California and check every promise"
 	@echo "make rehearse  run the demo day headless and print its story (arrives in M1)"
 
 setup:
@@ -24,6 +25,9 @@ test:
 
 compile:
 	arduino-cli compile --fqbn arduino:avr:uno --output-dir $(BUILD) $(SKETCH)
+
+validate:
+	$(PY) -m smarte validate
 
 rehearse:
 	@echo "make rehearse arrives in milestone 1" && exit 1

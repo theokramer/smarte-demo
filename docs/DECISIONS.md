@@ -34,3 +34,19 @@ The year validation covers winter and California now; the CA and winter *scenari
 - `requirements.txt` is replaced by `engine/pyproject.toml` (`pip install -e "engine[dev]"`).
 - `start_mac.command` and `start_windows.bat` stay in the root so they can be double-clicked.
 - `wokwi.toml` moved to `demo/wokwi/`, so Wokwi needs that folder opened or the config selected.
+
+## 2026-11-05 · Live APIs checked (M1)
+Open-Meteo and aWATTar both answer, and `python -m smarte plan` runs on live data. aWATTar matched the parser (hourly rows, Eur/MWh).
+Open-Meteo did not: it applies one fixed UTC offset to a whole response, the one in force at request time, so a June day requested
+in November came back an hour off. The parser now reads `utc_offset_seconds`. Real responses are fixtures in `engine/tests/fixtures/`.
+
+## 2026-11-05 · Year validation: what it found and what changed (M1)
+Full lists: `docs/validation/`. 1,132 day-failures before, 0 after, on the default year and three other seeds.
+- Hot water: showers took the tank below the minimum. The tank now heats ahead of each shower, whatever the price.
+- Car: forecast sun that never came left it up to 0.48 points short. It now gets a last-call grid charge, only what the trip needs.
+- Negative prices: the house fed in at 0 ct while the exchange price was negative. It now throttles the panels. This costs no
+  money but discards energy (about 620 kWh a year in the synthetic German year).
+- Energy balance: leftovers under 0.05 kW disappeared. They are now sold or throttled.
+- Comfort: below about -9 °C a 2.5 kW heat pump physically can't hold 20 °C. `backup_kw: 3.0` models the electric backup heater
+  real air-source heat pumps have (Germany only). It adds only what the heat pump can't deliver in time. This extends §13.
+- The 180 California "negative export" days were a validator mistake: California has no exchange price.

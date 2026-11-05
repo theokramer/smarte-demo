@@ -1,0 +1,25 @@
+Maple House (Potsdam): 365 days from 2026-01-01, 105120 decisions
+  sun 4586 kWh · bought 11181 · sold 276 · curtailed 620 · driving 2088 · backup heater 141 · net electricity €3331
+
+  OK   comfort whenever someone is home and awake: 0 day(s)
+  OK   hot water never below minimum: 0 day(s)
+  OK   car never leaves below its departure level: 0 day(s)
+  OK   machines finish by their deadline: 0 day(s)
+  OK   no noisy machine in quiet hours: 0 day(s)
+  OK   no manual start with nobody home: 0 day(s)
+  OK   no export at negative prices: 0 day(s)
+  OK   exact energy balance: 0 day(s)
+
+Maple House (Berkeley): 365 days from 2026-01-01, 105120 decisions
+  sun 8189 kWh · bought 7526 · sold 2698 · curtailed 0 · driving 2088 · backup heater 0 · net electricity $3078
+
+  OK   comfort whenever someone is home and awake: 0 day(s)
+  OK   hot water never below minimum: 0 day(s)
+  OK   car never leaves below its departure level: 0 day(s)
+  OK   machines finish by their deadline: 0 day(s)
+  OK   no noisy machine in quiet hours: 0 day(s)
+  OK   no manual start with nobody home: 0 day(s)
+  OK   no export at negative prices: 0 day(s)
+  OK   exact energy balance: 0 day(s)
+
+All promises kept.

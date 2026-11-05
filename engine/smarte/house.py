@@ -28,7 +28,7 @@ def is_home(cfg: Config, t: datetime) -> bool:
 
 
 def car_home(cfg: Config, t: datetime) -> bool:
-    return is_home(cfg, t)          # the car leaves and returns with the commute
+    return cfg.routine.day(t).car_stays or is_home(cfg, t)   # the car leaves and returns with the commute
 
 
 def next_back(cfg: Config, t: datetime) -> Optional[datetime]:
@@ -45,7 +45,7 @@ def next_departure(cfg: Config, t: datetime) -> Optional[datetime]:
     for i in range(8):
         day = (t + timedelta(days=i)).date()
         r = cfg.routine.weekend if day.weekday() >= 5 else cfg.routine.weekdays
-        if r.leave:
+        if r.leave and not r.car_stays:
             dep = datetime.combine(day, r.leave, tzinfo=t.tzinfo)
             if dep > t:
                 return dep
@@ -95,6 +95,11 @@ class Band:
     lo: float
     hi: float
     label: str
+    hours_left: Optional[float] = None    # "getting ready for you": until people need it
+
+
+RECOVER_H = 2.0     # someone is up and it's too cold: get back to comfort within this time
+MAX_LEAD_H = 10.0   # on very cold days the heat pump alone would need days: the backup heater closes the gap
 
 
 def preheat_hours(cfg: Config, indoor: float, t_out: float) -> float:
@@ -109,7 +114,7 @@ def preheat_hours(cfg: Config, indoor: float, t_out: float) -> float:
     if gap <= 0:
         return 0.0
     net_kw = c.max_kw * cop(cfg, mode, t_out) - c.heat_loss_kw_per_k * abs(target - t_out)
-    return gap * c.heat_capacity_kwh_per_k / max(0.3, net_kw) + 0.5
+    return min(MAX_LEAD_H, gap * c.heat_capacity_kwh_per_k / max(0.3, net_kw) + 0.5)
 
 
 def comfort_band(cfg: Config, t: datetime, p: People, indoor: Optional[float] = None,
@@ -118,15 +123,18 @@ def comfort_band(cfg: Config, t: datetime, p: People, indoor: Optional[float] = 
     lead = c.preheat_before_back_h
     if indoor is not None and t_out is not None:
         lead = max(lead, preheat_hours(cfg, indoor, t_out))
+    ready_at = p.back_at
     back_soon = p.back_at is not None and (p.back_at - t) <= timedelta(hours=lead)
     if p.home and not p.awake:                       # sleeping: be warm again when people get up
         d = cfg.routine.day(t)
         wake = t.replace(hour=d.wake.hour, minute=d.wake.minute, second=0, microsecond=0)
         wake = wake if wake > t else wake + timedelta(days=1)
+        ready_at = wake
         back_soon = (wake - t) <= timedelta(hours=lead)
     if p.active or back_soon:
         return Band(c.heat_to - c.tolerance, c.cool_to + c.tolerance,
-                    "comfort" if p.active else "getting ready for you")
+                    "comfort" if p.active else "getting ready for you",
+                    None if p.active else (ready_at - t).total_seconds() / 3600)
     if p.home:
         return Band(c.sleep_min, c.sleep_max, "night")
     return Band(c.away_min, c.away_max, "away")
@@ -144,11 +152,22 @@ def cop(cfg: Config, mode: str, t_out: float) -> float:
     return c.cop_cool * max(0.6, min(1.3, 1 - 0.02 * (t_out - 27)))
 
 
-def hvac_step(cfg: Config, indoor: float, t_out: float, elec_kw: float, mode: str, solar_kw: float, dt_h: float) -> float:
+def backup_needed(cfg: Config, indoor: float, t_out: float, target: float, hours_left: Optional[float] = None) -> float:
+    """Electric backup heater: only what the heat pump at full power can't deliver in time. Returns kW."""
     c = cfg.climate
-    q = 0.0
+    if not c.backup_kw:
+        return 0.0
+    hours = RECOVER_H if hours_left is None else max(0.25, hours_left)
+    wanted = c.heat_loss_kw_per_k * (target - t_out) + (target - indoor) * c.heat_capacity_kwh_per_k / hours
+    return max(0.0, min(c.backup_kw, wanted - c.max_kw * cop(cfg, "heat", t_out)))
+
+
+def hvac_step(cfg: Config, indoor: float, t_out: float, elec_kw: float, mode: str, solar_kw: float, dt_h: float,
+              backup_kw: float = 0.0) -> float:
+    c = cfg.climate
+    q = backup_kw
     if elec_kw > 0:
-        q = elec_kw * cop(cfg, mode, t_out) * (1 if mode == "heat" else -1)
+        q += elec_kw * cop(cfg, mode, t_out) * (1 if mode == "heat" else -1)
     gain = c.heat_loss_kw_per_k * (t_out - indoor) + q + c.solar_gain * solar_kw
     return indoor + gain * dt_h / c.heat_capacity_kwh_per_k
 
@@ -194,9 +213,11 @@ class HouseState:
     tank_c: float = 50.0
     jobs: dict = field(default_factory=dict)
     draws_done: set = field(default_factory=set)
+    water_storing: bool = False     # the tank is taking spare sun right now
     money: float = 0.0
     energy: dict = field(default_factory=lambda: {k: 0.0 for k in (
-        "solar", "bought", "sold", "ev_in", "ev_out", "curtailed", "house", "climate", "water", "machines", "driving")})
+        "solar", "bought", "sold", "ev_in", "ev_out", "curtailed", "house", "climate", "water", "machines", "driving",
+        "backup")})
 
     @classmethod
     def initial(cls, cfg: Config, t: Optional[datetime] = None) -> "HouseState":

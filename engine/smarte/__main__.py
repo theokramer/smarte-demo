@@ -23,7 +23,8 @@ from .house import HouseState, update_jobs
 from .logbook import Logbook
 from .planner import Planner
 from .prices import PriceBook
-from .runner import Runner
+from .runner import SUN_MODES, Runner
+from .scenario import load_scenario
 from .weather import SolarForecast
 
 DEFAULT_CONFIG = str(Path(__file__).resolve().parents[1] / "config" / "germany.yaml")
@@ -37,14 +38,24 @@ def _setup(args):
 
 
 def cmd_run(args) -> None:
-    cfg, forecast, prices = _setup(args)
+    scenario = load_scenario(args.scenario) if args.scenario else None
+    if scenario:
+        cfg, forecast, prices = scenario.cfg, scenario.forecast(), scenario.prices()
+        args.demo = args.demo or not args.fast
+        args.day_seconds = args.day_seconds or scenario.seconds_per_day
+    else:
+        cfg, forecast, prices = _setup(args)
+    args.day_seconds = args.day_seconds or 180
     tz = cfg.home.tz
     if args.port:
         link = SerialLink(args.port)
     else:
         link = SimulatedLink(forecast, cfg.sensor.dark_raw, cfg.sensor.bright_raw, cfg.solar.peak_kw,
                              clouds=not args.no_clouds)
-    if args.demo or args.fast:  # (link first: opening the port takes ~2 s and must not eat demo time)
+    if scenario:
+        clock = DemoClock(tz, scenario.start, seconds_per_day=args.day_seconds, manual=args.fast)
+        tick = 0.25
+    elif args.demo or args.fast:  # (link first: opening the port takes ~2 s and must not eat demo time)
         t = hhmm_to_time(args.start)
         start = datetime.now(tz).replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)
         if args.date:  # pretend it's another day (e.g. a sunny June day) -> built-in curves
@@ -57,7 +68,8 @@ def cmd_run(args) -> None:
         clock = RealClock(tz)
         tick = 1.0
     book = Logbook(args.db, run_id="") if args.db else None
-    runner = Runner(cfg, clock, forecast, prices, link, logbook=book, tick_real_s=tick)
+    runner = Runner(cfg, clock, forecast, prices, link, logbook=book, tick_real_s=tick,
+                    sun_mode=args.sun or ("blend" if scenario else "sensor"))
     if book:
         book.run_id = runner.run_id
     if not args.no_dashboard:
@@ -120,6 +132,18 @@ def cmd_calibrate(args) -> None:
     print(f"\n\nPut this into your config:\nsensor:\n  dark_raw: {dark}\n  bright_raw: {bright}")
 
 
+def cmd_validate(args) -> None:
+    from multiprocessing import Pool
+    from .validate import validate_one
+    jobs = [(p, args.days, args.max_per_rule, args.seed) for p in args.configs]
+    with Pool(len(jobs)) as pool:
+        results = pool.map(validate_one, jobs)
+    print("\n\n".join(text for text, _ in results))
+    bad = sum(n for _, n in results)
+    print(f"\n{'All promises kept.' if not bad else f'{bad} day(s) with a broken promise.'}")
+    raise SystemExit(1 if bad else 0)
+
+
 def cmd_ports(_args) -> None:
     from serial.tools import list_ports
     for p in list_ports.comports():
@@ -134,7 +158,9 @@ def main() -> None:
     r.add_argument("--config", default=DEFAULT_CONFIG)
     r.add_argument("--port", help="serial port of the Arduino, or rfc2217://localhost:4000 for Wokwi (leave out to simulate it)")
     r.add_argument("--demo", action="store_true", help="fast demo clock")
-    r.add_argument("--day-seconds", type=float, default=180, help="real seconds per simulated day (demo)")
+    r.add_argument("--day-seconds", type=float, help="real seconds per simulated day (demo, default 180)")
+    r.add_argument("--scenario", help="run a scripted day, e.g. demo/scenarios/demo-day-de.yaml")
+    r.add_argument("--sun", choices=SUN_MODES, help="sun source (default: sensor, or blend for a scenario)")
     r.add_argument("--start", default="05:00", help="simulated start time (demo)")
     r.add_argument("--date", help="simulate another date, e.g. 2026-06-21 (uses built-in weather/price curves)")
     r.add_argument("--hours", type=float, help="stop after this many simulated hours")
@@ -157,6 +183,13 @@ def main() -> None:
     c.add_argument("--port", required=True)
     c.add_argument("--seconds", type=int, default=20)
     c.set_defaults(func=cmd_calibrate)
+
+    v = sub.add_parser("validate", help="run whole years and check every promise")
+    v.add_argument("configs", nargs="*", default=[DEFAULT_CONFIG, str(Path(DEFAULT_CONFIG).with_name("california.yaml"))])
+    v.add_argument("--days", type=int, default=365)
+    v.add_argument("--seed", type=int, default=2026, help="another seed = another year of weather")
+    v.add_argument("--max-per-rule", type=int, help="print at most this many days per rule")
+    v.set_defaults(func=cmd_validate)
 
     sub.add_parser("ports", help="list serial ports").set_defaults(func=cmd_ports)
 

@@ -58,6 +58,7 @@ house:
 climate:
   led: 4
   max_kw: 2.5               # electric power
+  backup_kw: 3.0            # electric backup heater: below about -9 °C the heat pump alone can't hold 20 °C
   cop_heat: 3.5             # 1 kWh electricity -> 3.5 kWh heat (at 7 °C outside)
   cop_cool: 3.0
   heat_below: 16            # outdoor °C: below = heating season

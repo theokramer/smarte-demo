@@ -129,6 +129,7 @@ class SerialLink:
 class SimulatedLink:
     """Pretends to be the Arduino: the 'photo sensor' follows the solar forecast (+ passing clouds)."""
     sensor_name = "simulated sensor (follows the forecast)"
+    follows_forecast = True
 
     def __init__(self, forecast, dark: int, bright: int, peak_kw: float, clouds: bool = True, seed: int = 1):
         self.forecast, self.dark, self.bright, self.peak_kw = forecast, dark, bright, peak_kw
