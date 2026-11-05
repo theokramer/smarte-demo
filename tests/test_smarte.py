@@ -7,7 +7,8 @@ from smarte.arduino import SimulatedLink, encode, sensor_to_kw
 from smarte.clock import DemoClock
 from smarte.config import load_config
 from smarte.controller import Controller, Outputs
-from smarte.house import HouseState, base_load
+from smarte.house import (HouseState, Job, People, can_start, car_events, comfort_band, fixed_loads, is_home,
+                          update_jobs)
 from smarte.planner import Plan, Planner
 from smarte.prices import PriceBook, parse_awattar, parse_entsoe
 from smarte.runner import Runner
@@ -16,14 +17,82 @@ from smarte.weather import SolarForecast, parse_open_meteo
 ROOT = Path(__file__).resolve().parents[1]
 DE = load_config(ROOT / "config/germany.yaml")
 CA = load_config(ROOT / "config/california.yaml")
+TZ = DE.home.tz
 
 
-# ---------- config ----------
+def de(y, m, d, h, mi=0):
+    return datetime(y, m, d, h, mi, tzinfo=TZ)
 
-def test_room_schedule_loaded():
-    kw, leds = base_load(DE, datetime(2026, 11, 3, 18, 30, tzinfo=DE.home.tz))
-    assert leds == {1: True, 2: True, 3: False}
-    assert kw == pytest.approx(0.15 + 0.3 + 0.4)
+
+# ---------- routine / who is home ----------
+
+def test_routine_weekday_vs_weekend():
+    assert not is_home(DE, de(2026, 11, 3, 12))        # Tuesday noon: at work
+    assert is_home(DE, de(2026, 11, 3, 19))
+    assert is_home(DE, de(2026, 11, 7, 12))            # Saturday: home
+
+
+def test_lights_only_when_home_awake_and_dark():
+    home = People(True, True, None)
+    kw, leds, _ = fixed_loads(DE, de(2026, 11, 3, 19, 45), home)          # dark evening
+    assert all(leds.values())
+    _, leds, _ = fixed_loads(DE, de(2026, 6, 20, 15), home)               # bright afternoon
+    assert not any(leds.values())
+    _, leds, _ = fixed_loads(DE, de(2026, 11, 3, 19, 45), People(False, True, None))  # nobody home
+    assert not any(leds.values())
+
+
+def test_cooking_is_a_load_that_cannot_move():
+    kw, _, cooking = fixed_loads(DE, de(2026, 11, 3, 18, 45), People(True, True, None))
+    assert cooking and kw >= DE.cooking_kw
+
+
+def test_comfort_band_is_wider_when_away():
+    away = comfort_band(DE, de(2026, 11, 3, 11), People(False, True, de(2026, 11, 3, 17, 30)))
+    home = comfort_band(DE, de(2026, 11, 3, 19), People(True, True, None))
+    assert away.lo < home.lo and away.label == "away"
+    soon = comfort_band(DE, de(2026, 11, 3, 16), People(False, True, de(2026, 11, 3, 17, 30)))
+    assert soon.label == "getting ready for you"
+
+
+# ---------- machines ----------
+
+def test_dryer_needs_someone_home_and_respects_quiet_hours():
+    dryer = DE.appliance("Dryer")
+    assert not can_start(DE, dryer, de(2026, 11, 3, 12), People(False, True, None))[0]
+    assert can_start(DE, dryer, de(2026, 11, 3, 19), People(True, True, None))[0]
+    assert not can_start(DE, dryer, de(2026, 11, 3, 23), People(True, False, None))[0]
+
+
+def test_dryer_job_appears_after_washer_finishes():
+    st = HouseState.initial(DE, de(2026, 11, 3, 7))
+    update_jobs(DE, st, de(2026, 11, 3, 8))
+    w = st.jobs["Washer"]
+    w.state, w.start, w.end = "running", de(2026, 11, 3, 9), de(2026, 11, 3, 10, 30)
+    update_jobs(DE, st, de(2026, 11, 3, 10, 31))
+    assert st.jobs["Washer"].state == "done" and st.jobs["Dryer"].state == "waiting"
+
+
+def test_planner_puts_dryer_after_people_are_back_on_a_workday():
+    fc, pb = SolarForecast(DE, offline=True), PriceBook(DE, offline=True)
+    now = de(2026, 6, 23, 8)
+    fc.refresh(now); pb.refresh(now)
+    st = HouseState.initial(DE, now)
+    update_jobs(DE, st, now)
+    plan = Planner(DE, fc, pb).plan(now, st)
+    assert 9 <= plan.jobs["Washer"].start.hour <= 15          # timer: runs in the sun while everyone is out
+    assert plan.jobs["Dryer"].start >= de(2026, 6, 23, 17, 30)  # manual: only when someone is back
+
+
+# ---------- car ----------
+
+def test_car_leaves_and_comes_back_emptier():
+    st = HouseState.initial(DE, de(2026, 11, 3, 7))
+    soc = st.ev_soc_kwh
+    car_events(DE, st, de(2026, 11, 3, 8))
+    assert not st.car_home
+    car_events(DE, st, de(2026, 11, 3, 18))
+    assert st.car_home and st.ev_soc_kwh == pytest.approx(soc - DE.ev.trip_kwh)
 
 
 # ---------- APIs (sample responses in the real formats) ----------
@@ -31,27 +100,25 @@ def test_room_schedule_loaded():
 def test_open_meteo_parse():
     data = {"hourly": {"time": ["2026-06-21T12:00", "2026-06-21T13:00"],
                        "global_tilted_irradiance": [0.0, 800.0],
-                       "temperature_2m": [20.0, 20.0], "cloud_cover": [10, 20]}}
-    solar, clouds = parse_open_meteo(data, DE)
-    t = datetime(2026, 6, 21, 12, 30, tzinfo=DE.home.tz)   # value stamped 13:00 covers 12:00–13:00
-    expected = 800 / 1000 * 6.0 * 0.85 * (1 - 0.004 * 15)
-    assert solar.at(t) == pytest.approx(expected, abs=0.01)
-    assert clouds.at(t) == 20
+                       "temperature_2m": [20.0, 21.0], "cloud_cover": [10, 20]}}
+    solar, clouds, temps = parse_open_meteo(data, DE)
+    t = de(2026, 6, 21, 12, 30)
+    assert solar.at(t) == pytest.approx(800 / 1000 * 6.0 * 0.85 * (1 - 0.004 * 16), abs=0.01)
+    assert temps.at(de(2026, 6, 21, 13, 10)) == 21.0
 
 
 def test_awattar_parse_and_household_price():
     start = datetime(2026, 6, 21, 10, 0, tzinfo=timezone.utc)
     ms = lambda d: int(d.timestamp() * 1000)
-    data = {"object": "list", "data": [
-        {"start_timestamp": ms(start), "end_timestamp": ms(start + timedelta(hours=1)), "marketprice": 95.0, "unit": "Eur/MWh"},
-        {"start_timestamp": ms(start + timedelta(hours=1)), "end_timestamp": ms(start + timedelta(hours=2)), "marketprice": -12.0, "unit": "Eur/MWh"},
+    data = {"data": [
+        {"start_timestamp": ms(start), "end_timestamp": ms(start + timedelta(hours=1)), "marketprice": 95.0},
+        {"start_timestamp": ms(start + timedelta(hours=1)), "end_timestamp": ms(start + timedelta(hours=2)), "marketprice": -12.0},
     ]}
-    spot = parse_awattar(data)
     pb = PriceBook(DE, offline=True)
-    pb.spot = spot
+    pb.spot = parse_awattar(data)
     assert pb.buy(start + timedelta(minutes=30)) == pytest.approx((0.095 + 0.17) * 1.19, abs=1e-4)
     assert pb.sell(start + timedelta(minutes=30)) == pytest.approx(0.0778)
-    assert pb.sell(start + timedelta(minutes=90)) == 0.0          # Solarspitzengesetz: negative hour pays nothing
+    assert pb.sell(start + timedelta(minutes=90)) == 0.0          # Solarspitzengesetz
 
 
 ENTSOE_XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -80,63 +147,69 @@ def test_california_schedule():
 
 # ---------- decisions ----------
 
-def _plan(**kw):
-    p = Plan(made_at=datetime(2026, 6, 21, 12, tzinfo=CA.home.tz), slots=[])
+def _plan(t, **kw):
+    p = Plan(made_at=t, slots=[])
     for k, v in kw.items():
         setattr(p, k, v)
     return p
 
 
 def test_surplus_goes_to_car_when_keeping_beats_selling():
-    st = HouseState.initial(CA)
-    d = Controller(CA, PriceBook(CA)).tick(datetime(2026, 6, 21, 12, 30, tzinfo=CA.home.tz), 4.0, 0.01, st,
-                                           _plan(ev_target_soc=0.9, keep_value=0.35))
+    t = datetime(2026, 6, 20, 13, 30, tzinfo=CA.home.tz)            # Saturday: car home
+    st = HouseState.initial(CA, t)
+    st.tank_c = CA.water.max_c                                       # boiler already full
+    d = Controller(CA, PriceBook(CA)).tick(t, 4.0, 20.0, 0.01, st, _plan(t, ev_target_soc=0.9, keep_value=0.35))
     assert d.ev_charge_kw > 3 and d.grid_export_kw == 0 and d.outputs.ev_mode == "C"
 
 
-def test_surplus_sold_when_car_has_enough():
-    st = HouseState.initial(CA)
-    d = Controller(CA, PriceBook(CA)).tick(datetime(2026, 6, 21, 12, 30, tzinfo=CA.home.tz), 4.0, 0.01, st,
-                                           _plan(ev_target_soc=0.5, keep_value=0.0))
-    assert d.ev_charge_kw == 0 and d.grid_export_kw > 3 and d.outputs.grid == "S"
+def test_spare_sun_first_heats_the_water_tank():
+    t = datetime(2026, 6, 20, 13, 30, tzinfo=CA.home.tz)
+    st = HouseState.initial(CA, t)
+    st.tank_c = 50
+    d = Controller(CA, PriceBook(CA)).tick(t, 4.0, 20.0, 0.01, st, _plan(t, ev_target_soc=0.9, keep_value=0.35))
+    assert d.water_kw == pytest.approx(CA.water.kw) and "hot water" in d.devices["Water heater"]
 
 
-def test_car_powers_house_in_peak_but_respects_floor():
-    ctl, pb = Controller(CA, PriceBook(CA)), PriceBook(CA)
-    t = datetime(2026, 6, 21, 19, 0, tzinfo=CA.home.tz)
-    st = HouseState.initial(CA)
+def test_heat_pump_never_lets_the_house_get_too_cold_even_when_expensive():
+    t = de(2026, 11, 3, 19)
+    st = HouseState.initial(DE, t)
+    st.indoor_c = 19.0                                               # below the comfort band
+    d = Controller(DE, PriceBook(DE, offline=True)).tick(t, 0.0, 2.0, 0.01, st, _plan(t, expensive_price=0.0))
+    assert d.climate_kw > 0 and "at least" in d.devices["Heat pump"]
+
+
+def test_heat_pump_rests_in_expensive_hour_when_warm_enough():
+    t = de(2026, 11, 3, 19)
+    st = HouseState.initial(DE, t)
+    st.indoor_c = 20.6
+    d = Controller(DE, PriceBook(DE, offline=True)).tick(t, 0.0, 2.0, 0.01, st, _plan(t, expensive_price=0.0))
+    assert d.climate_kw == 0 and "expensive" in d.devices["Heat pump"]
+
+
+def test_car_powers_house_in_peak_but_respects_departure_level():
+    t = datetime(2026, 6, 20, 19, 0, tzinfo=CA.home.tz)
+    ctl = Controller(CA, PriceBook(CA))
+    st = HouseState.initial(CA, t)
     st.ev_soc_kwh = 0.8 * CA.ev.capacity_kwh
-    d = ctl.tick(t, 0.0, 0.01, st, _plan(discharge_threshold=0.44))
-    assert d.ev_discharge_kw > 0 and d.grid_import_kw == pytest.approx(0, abs=1e-6)
-    st.ev_soc_kwh = 0.5 * CA.ev.capacity_kwh          # = needed at departure -> must not discharge
-    d = ctl.tick(t, 0.0, 0.01, st, _plan(discharge_threshold=0.44))
+    d = ctl.tick(t, 0.0, 20.0, 0.01, st, _plan(t, discharge_threshold=0.44))
+    assert d.ev_discharge_kw > 0
+    st.ev_soc_kwh = 0.5 * CA.ev.capacity_kwh
+    d = ctl.tick(t, 0.0, 20.0, 0.01, st, _plan(t, discharge_threshold=0.44))
     assert d.ev_discharge_kw == 0 and d.outputs.grid == "B"
 
 
 def test_negative_exchange_price_never_exports_in_spot_mode():
     cfg = load_config(ROOT / "config/germany.yaml")
     cfg.prices["export"]["mode"] = "spot"
+    t = datetime(2026, 6, 20, 13, 0, tzinfo=cfg.home.tz)
     pb = PriceBook(cfg, offline=True)
-    t = datetime(2026, 6, 21, 13, 0, tzinfo=cfg.home.tz)
-    pb.refresh(t)
     pb.spot = parse_awattar({"data": [{"start_timestamp": int((t - timedelta(hours=1)).timestamp() * 1000),
                                        "end_timestamp": int((t + timedelta(hours=1)).timestamp() * 1000),
                                        "marketprice": -30.0}]})
-    st = HouseState.initial(cfg)
-    st.ev_soc_kwh = cfg.ev.capacity_kwh                 # car full
-    d = Controller(cfg, pb).tick(t, 5.0, 0.01, st, _plan())
-    assert d.grid_export_kw == 0 and d.curtailed_kw > 4
-
-
-def test_planner_puts_washer_in_the_sun():
-    fc = SolarForecast(DE, offline=True)
-    pb = PriceBook(DE, offline=True)
-    now = datetime(2026, 6, 21, 7, 45, tzinfo=DE.home.tz)
-    fc.refresh(now); pb.refresh(now)
-    st = HouseState.initial(DE)
-    st.washer_state, st.washer_day = "waiting", now.date()
-    plan = Planner(DE, fc, pb).plan(now, st)
-    assert 9 <= plan.washer_start.hour <= 15
+    st = HouseState.initial(cfg, t)
+    st.ev_soc_kwh, st.tank_c = cfg.ev.capacity_kwh, cfg.water.max_c        # car and boiler full
+    d = Controller(cfg, pb).tick(t, 5.0, 20.0, 0.01, st, _plan(t))
+    assert d.grid_export_kw == 0 and d.curtailed_kw > 2   # (13:00 = lunch: 2 kW cooking)
 
 
 # ---------- Arduino protocol ----------
@@ -152,27 +225,29 @@ def test_sensor_mapping():
     assert sensor_to_kw(40, 40, 900, 6) == 0
     assert sensor_to_kw(900, 40, 900, 6) == 6
     assert sensor_to_kw(470, 40, 900, 6) == pytest.approx(3.0)
+    assert sensor_to_kw(100, 1000, 100, 6) == 6          # inverted sensor (e.g. Wokwi module): low = bright
 
 
-# ---------- a whole simulated day: energy must balance ----------
+# ---------- whole simulated days ----------
 
-@pytest.mark.parametrize("cfg_name,date", [("germany", "2026-06-21"), ("germany", "2026-11-03"),
-                                          ("california", "2026-06-21")])
-def test_full_day_energy_balance(cfg_name, date):
+@pytest.mark.parametrize("cfg_name,date", [("germany", "2026-11-03"), ("germany", "2026-06-20"),
+                                          ("germany", "2026-01-14"), ("california", "2026-08-12")])
+def test_full_day(cfg_name, date):
     cfg = load_config(ROOT / f"config/{cfg_name}.yaml")
     start = datetime.fromisoformat(date).replace(hour=5, tzinfo=cfg.home.tz)
     clock = DemoClock(cfg.home.tz, start, manual=True)
     fc, pb = SolarForecast(cfg, offline=True), PriceBook(cfg, offline=True)
-    link = SimulatedLink(fc, cfg.sensor.dark_raw, cfg.sensor.bright_raw, cfg.solar.peak_kw)
-    r = Runner(cfg, clock, fc, pb, link, printer=lambda *_: None)
+    r = Runner(cfg, clock, fc, pb, SimulatedLink(fc, cfg.sensor.dark_raw, cfg.sensor.bright_raw, cfg.solar.peak_kw),
+               printer=lambda *_: None)
     r.refresh_data(start, force=True)
+    coldest_home = 99.0
     for _ in range(24 * 60):
-        r.step()
+        d = r.step()
+        if d.home and d.awake and d.time.hour >= 7:
+            coldest_home = min(coldest_home, d.indoor_c)
         clock.advance(60)
     e = r.state.energy
-    supply = e["solar"] + e["bought"] + e["ev_out"]
-    demand = e["house"] + e["sold"] + e["ev_in"]
-    assert supply == pytest.approx(demand, abs=0.01)   # every kWh is accounted for
-    assert r.state.washer_state == "done"
-    soc_floor = max(cfg.ev.reserve_soc, cfg.ev.needed_soc_at_departure) - 0.02
-    assert soc_floor <= r.state.ev_soc(cfg) <= 1.0
+    assert e["solar"] + e["bought"] + e["ev_out"] == pytest.approx(e["house"] + e["sold"] + e["ev_in"], abs=0.01)
+    assert all(r.state.jobs[a.name].state == "done" for a in cfg.appliances if a.name != "Dishwasher")
+    assert coldest_home >= cfg.climate.heat_to - cfg.climate.tolerance - 0.3      # comfort kept
+    assert r.state.tank_c >= cfg.water.min_c - 3

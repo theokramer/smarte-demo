@@ -1,98 +1,103 @@
 # SmartE demo house
 
-The "brain" for the SmartE demo house. A Python program decides, based on the **weather forecast**, **electricity prices** and the **photo sensor** (= the sun), what the house does with its solar power: run the washer (motor), light the rooms (LEDs), **store it in the EV** or **sell it** — and tells the Arduino UNO R4 WiFi what to switch.
+The "brain" for the SmartE demo house. A Python program decides — from the **weather forecast** (sun + outdoor temperature), **electricity prices**, the household's **routine** (who is home when) and the **photo sensor** (= the sun) — what the house does with its solar power: run the washer, dryer and dishwasher, heat or cool the house, heat water, **store energy in the EV** or **sell it** — and tells the Arduino UNO R4 WiFi what to switch.
 
 Germany is the primary market (`config/germany.yaml`), California the secondary (`config/california.yaml`).
-
-```
-Open-Meteo (weather) ─┐
-aWATTar / ENTSO-E ────┼─► Planner (every 15 min) ─► Controller (every second) ─► Arduino ─► LEDs, motor, EV bar, grid LEDs
-config prices (US) ───┘                                  ▲                              │
-                                                         └──── photo sensor "S 734" ◄───┘
-```
-The diagrams "Demo v1 – System architecture" and "Demo v1 – Decision every second" in the FigJam board show the same thing.
 
 ## Test it in 2 minutes (no hardware needed)
 
 1. Unzip the folder.
-2. **Mac:** double-click `start_mac.command`. If macOS says it's from an unidentified developer: right-click → *Open* → *Open*. (Or in Terminal: `bash start_mac.command`.)
+2. **Mac:** open **Terminal** and run (adjust the path if you unzipped elsewhere):
+   ```
+   cd ~/Downloads/smarte-demo && bash start_mac.command
+   ```
    **Windows:** double-click `start_windows.bat`.
-3. It installs everything into a local `.venv` folder, runs the 15 tests and opens **http://localhost:8000** in your browser.
-4. Watch the virtual house run through a day in 3 minutes. **Drag the sun slider** to play cloud/sun (it replaces the photo sensor) and read *"What it does right now"*. Click **Auto** to go back to the forecast.
-5. Stop with **Ctrl+C** in the terminal window.
+3. It installs everything into a local `.venv` folder, runs the tests and opens **http://localhost:8000**.
+4. Watch the virtual house run through a day in 3 minutes. Use **Test situations** to play with it:
+   - **Sun** slider = covering / lighting the photo sensor
+   - **Outside temperature** slider = a cold snap or a heatwave (watch the heat pump pre-heat / pre-cool)
+   - **Someone home?** Routine / Home / Away = somebody comes home early or leaves
+5. Stop with **Ctrl+C** in Terminal.
 
-Things to try:
-- Sunny summer day (Germany: midday prices go negative → the car soaks up the sun):
-  `source .venv/bin/activate && python -m smarte run --demo --date 2026-06-21 --open`
-- California instead of Germany: add `--config config/california.yaml`
-- With the Arduino plugged in: the Mac script finds `/dev/cu.usbmodem…` by itself (or pass the port: `bash start_mac.command /dev/cu.usbmodem1101`, Windows: `start_windows.bat COM3`). The slider still overrides the photo sensor until you click *Auto*.
-- No internet? Everything still runs on built-in weather/price curves (you'll see a warning).
+More scenarios (run inside the folder after the first start, `source .venv/bin/activate` first):
 
-Requires Python 3.9+ (tested on 3.9 and 3.13). Get it from python.org if `python3 --version` shows nothing.
-
-## Setup (laptop)
-
-```bash
-python3 -m venv .venv && source .venv/bin/activate      # Python 3.10+
-pip install -r requirements.txt
-python -m pytest -q                                      # 15 tests, no hardware or internet needed
-```
-
-## Run
-
-| What | Command |
+| Scenario | Command |
 |---|---|
-| Real time, simulated Arduino (no hardware) | `python -m smarte run --config config/germany.yaml` |
-| Real time with the Arduino | `python -m smarte run --config config/germany.yaml --port /dev/cu.usbmodem1101` |
-| **Demo: 1 day = 3 minutes** | `python -m smarte run --config config/germany.yaml --port <port> --demo` |
-| Demo starting at a nice time | `... --demo --start 09:00` |
-| Demo of a sunny June day (built-in curves) | `... --demo --date 2026-06-21` |
-| Whole day instantly (test the logic) | `python -m smarte run --fast --date 2026-06-21` |
-| Today's plan | `python -m smarte plan --config config/germany.yaml` |
-| Find the Arduino port | `python -m smarte ports` |
-| Calibrate the photo sensor | `python -m smarte calibrate --port <port>` |
-| No internet | add `--offline` |
+| Freezing January workday | `python -m smarte run --demo --date 2026-01-14 --open` |
+| Sunny June Saturday (prices go negative at noon) | `python -m smarte run --demo --date 2026-06-20 --open` |
+| California instead of Germany | add `--config config/california.yaml` |
+| Start the demo at a nice time | add `--start 16:00` |
+| Whole day instantly, text only | `python -m smarte run --fast --date 2026-11-03 --no-dashboard` |
+| What's the plan for today? | `python -m smarte plan` (or `--date 2026-01-14`) |
+| Real time (normal use) | `python -m smarte run` |
+| With the Arduino | `python -m smarte run --demo --port /dev/cu.usbmodem1101` (`python -m smarte ports` lists ports) |
 
-Every decision is written to `smarte_log.sqlite` (table `decisions`, column `reason`) so you can chart the day afterwards.
+Without internet everything still runs on built-in weather/price curves (you'll see a warning).
+Requires Python 3.9+ (tested on 3.9 and 3.13).
 
-## How it decides
+## What the logic knows about the house
 
-**Planner (every 15 simulated minutes, looks 36 h ahead):**
-- **Washer:** picks the start time where it costs least (sun used for the washer = the sell price you give up; grid = buy price).
-- **Value of a stored kWh:** the price of the next expensive hour that the energy *already* in the car can't cover (× efficiency − battery wear). If the car already has enough for tonight, storing more is worth nothing → sell.
-- **When the car powers the house:** only in the most expensive hours that the stored energy can cover.
-- **Grid charging:** only if the sun won't fill the car before departure (cheapest hours), or when the price is negative.
-- **Weather effect:** a cloudy tomorrow means bigger deficits ahead → higher car target → less selling today.
+| Group | In the config | Rule |
+|---|---|---|
+| **Routine** | `routine:` wake / leave / back / sleep (weekdays vs weekend), quiet hours, meals | decides who is home, when lights and cooking happen, when the car is away |
+| **Can't be moved** | `house:` fridge (`always_on_kw`), lights (on when someone is home, awake and it's dark), cooking at mealtimes | always served first |
+| **Machines** | `appliances:` washer, dryer (`ready: after Washer`), dishwasher (`done_by: "+1 17:00"` = tomorrow) | cheapest start before the deadline. `start: smart` starts itself, `timer` = delay timer set when loaded, `manual` = someone must be home and awake. `noisy` machines never run in quiet hours |
+| **Heat pump / AC** | `climate:` comfort / night / away temperature bands, house heat loss and heat capacity | never leaves its band. Starts warming (or cooling) early enough to be comfortable when people wake up / come home. Stores spare sun as warmth/coolness, rests through expensive hours |
+| **Water heater** | `water_heater:` tank size, min/normal/max °C, showers (`draws`) | never below the minimum, ready for the next shower, stores spare sun up to 65 °C |
+| **Car** | `ev:` battery, departure level, reserve, `trip_kwh` | leaves and returns with the commute (can't take midday sun on workdays!), comes back emptier, must have its departure level, powers the house in expensive hours (if bidirectional) |
 
-**Controller (every second):** reads the photo sensor → solar kW, computes surplus = solar − rooms − washer, then follows the flowchart: washer → car (if keeping beats selling) → sell (or throttle the panels if the exchange price is negative) / in a deficit: car powers the house (if the price is high enough and the car is above its departure level) → otherwise buy.
+### Order of decisions every tick (FigJam: "Demo v1 – Decision every second")
+1. Things that can't wait (fridge, lights, cooking)
+2. Machines at their planned time (if allowed: quiet hours, someone home)
+3. Heat pump: stay in the comfort band → store spare sun as warmth/coolness → rest in expensive hours
+4. Water heater: minimum → ready for showers → store spare sun
+5. What's left: car (if home and keeping beats selling) → sell (or throttle if the price is negative). Shortfall: car powers the house in expensive hours → otherwise buy
+
+### The planner (every 15 simulated minutes, 36 h ahead)
+- **Machines:** cheapest start considering sun, prices, deadlines, who's home and quiet hours. The dryer is planned right after the washer.
+- **Expensive / cheap hours:** top 30 % / bottom 30 % of the next 24 h — the heat pump rests in expensive hours, the boiler heats in cheap ones.
+- **Value of a stored kWh in the car:** price of the next expensive hour (before the car leaves again) that the energy already in the car can't cover.
+- **Grid charging:** only if the sun won't fill the car before its next trip (cheapest hours) or the price is negative.
 
 ## APIs
 
 | API | Used for | Key? |
 |---|---|---|
-| [Open-Meteo](https://open-meteo.com/en/docs) | irradiance on the tilted panels, temperature, clouds | none (non-commercial) |
+| [Open-Meteo](https://open-meteo.com/en/docs) | irradiance on the tilted panels, **outdoor temperature**, clouds | none (non-commercial) |
 | [aWATTar](https://api.awattar.de/v1/marketdata) | German day-ahead exchange prices (default) | none |
 | [ENTSO-E Transparency](https://transparency.entsoe.eu) | German day-ahead prices (alternative) | free token → `export ENTSOE_TOKEN=...`, set `source: entsoe` |
-| config file | California time-of-use + Net Billing export prices | — |
+| config file | California time-of-use + Net Billing export prices (illustrative — use your plan's numbers) | — |
 
-If an API is unreachable the program uses the last cached forecast or built-in curves, so the demo never stops.
-
-**German prices in the config:** household price = (exchange price + fees) × (1 + VAT). Feed-in: `eeg_fixed` (7.78 ct for new ≤10 kWp systems Feb–Jul 2026, 7.70 ct from Aug 2026; nothing during negative-price hours for new systems) or `spot` (direct marketing — can be negative, then the panels are throttled).
-**California prices** are illustrative PG&E-style numbers — replace them with your plan's real ones.
+German household price = (exchange price + fees) × (1 + VAT). Feed-in: `eeg_fixed` (7.78 ct for new ≤10 kWp systems Feb–Jul 2026, 7.70 ct from Aug 2026; nothing in negative-price hours) or `spot` (direct marketing — can be negative, then the panels are throttled).
 
 ## Arduino (UNO R4 WiFi)
 
-Open `arduino/smarte_house/smarte_house.ino` in the Arduino IDE (board: *Arduino UNO R4 WiFi*), adjust the pin list at the top to your wiring, upload.
+Open `arduino/smarte_house/smarte_house.ino` in the Arduino IDE (board: *Arduino UNO R4 WiFi*), adjust the pin list at the top to your wiring, upload. Channels you don't build: set the pin to `255`.
 
-| Part | Default pin | Note |
+| Part | Channel / pin | Note |
 |---|---|---|
-| Room LEDs 1–3 | D2, D3, D4 | each with ~220 Ω resistor; add rooms in the config + pin list |
-| EV battery bar (4 LEDs) | D5–D8 | bottom → top; charging = next LED blinks |
+| Room lights: living, kitchen, office | `L 1–3` → D2, D3, D4 | ~220 Ω resistor each |
+| Heat pump / AC | `L 4` → D10 | |
+| Water heater | `L 5` → D13 | (also the on-board LED) |
+| Dryer | `L 6` → A1 | |
+| Dishwasher | `L 7` → A2 | |
+| Someone is home | `L 8` → A3 | |
+| EV battery bar (4 LEDs) | D5–D8 | charging = next LED blinks, powering the house = top LED blinks |
 | Grid: buying (red) / selling (green) | D12 / D11 | |
-| Motor (washer) | D9 (PWM) | **via a transistor/MOSFET or motor driver + flyback diode**, never directly |
-| Photo resistor | A0 | voltage divider with ~10 kΩ to GND |
-| Built-in 12×8 LED matrix | — | shows the EV battery (set `USE_MATRIX = false` to disable) |
+| Washing machine motor | D9 (PWM) | **via a transistor/MOSFET or motor driver + flyback diode**, never directly |
+| Photo resistor | A0 | voltage divider with ~10 kΩ |
+| Built-in LED matrix | — | shows the EV battery |
 
-Serial protocol (115200 baud): `L 1 1`, `M 200`, `EV 2 C`, `G S`, `PING` → Arduino answers `S <0..1023>` 5×/s. If the laptop goes quiet for 5 s, the Arduino stops the motor.
+Calibrate the sensor once it's mounted: `python -m smarte calibrate --port <port>` → copy `dark_raw` / `bright_raw` into the config.
+Protocol (115200 baud): `L 4 1`, `M 200`, `EV 2 C`, `G S`, `PING` → Arduino answers `S <0..1023>` 5×/s; 5 s without messages → motor off.
 
-The R4's WiFi isn't used yet: USB is the most reliable on demo day. Switching to WiFi/MQTT later only means adding a new link class next to `SerialLink` — the logic doesn't change.
+## Files
+
+```
+smarte/config.py      config file -> objects          smarte/house.py       routine, physics (house, tank), machines, car
+smarte/weather.py     Open-Meteo + offline curves     smarte/prices.py      aWATTar / ENTSO-E / schedules
+smarte/planner.py     36 h plan                       smarte/controller.py  decision every tick
+smarte/runner.py      main loop                       smarte/dashboard.*    browser dashboard
+smarte/arduino.py     serial protocol + simulator     arduino/              Arduino sketch
+```
+Every decision is logged to `smarte_log.sqlite` (table `decisions_v2`, column `reason`).

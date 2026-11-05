@@ -2,7 +2,7 @@
 
 Protocol (one text line per message, 115200 baud):
   laptop -> Arduino
-    L <led> <0|1>      room LED on/off            e.g.  L 1 1
+    L <led> <0|1>      LED channel on/off          e.g.  L 1 1   (rooms, heat pump, water heater, machines, home)
     M <0-255>          motor speed (washer)       e.g.  M 200
     EV <level> <C|D|I> EV battery bar + mode      e.g.  EV 2 C
     G <B|S|O>          grid LEDs: buying/selling/off
@@ -28,8 +28,8 @@ log = logging.getLogger(__name__)
 def encode(prev: Outputs | None, new: Outputs, force: bool = False) -> list[str]:
     """Only send what changed (or everything when force=True)."""
     lines = []
-    for led, on in sorted(new.room_leds.items()):
-        if force or prev is None or prev.room_leds.get(led) != on:
+    for led, on in sorted(new.leds.items()):
+        if force or prev is None or prev.leds.get(led) != on:
             lines.append(f"L {led} {int(on)}")
     if force or prev is None or prev.motor != new.motor:
         lines.append(f"M {new.motor}")
@@ -42,8 +42,8 @@ def encode(prev: Outputs | None, new: Outputs, force: bool = False) -> list[str]
 
 def sensor_to_kw(raw: float, dark: int, bright: int, peak_kw: float) -> float:
     """Map the photo sensor to 'how much the panels produce right now'."""
-    if bright <= dark:
-        return 0.0
+    if bright == dark:
+        return 0.0                       # works both ways: some sensors read LOWER when brighter
     x = (raw - dark) / (bright - dark)
     return round(max(0.0, min(1.0, x)) * peak_kw, 3)
 
@@ -55,8 +55,12 @@ class SerialLink:
     def __init__(self, port: str, baud: int = 115200):
         import serial  # pyserial, imported here so the simulator works without it
 
-        self.ser = serial.Serial(port, baud, timeout=0.1)
-        time.sleep(2.0)  # the board resets when the port opens
+        if "://" in port:   # e.g. rfc2217://localhost:4000 = Wokwi simulator's forwarded serial port
+            self.ser = serial.serial_for_url(port, baudrate=baud, timeout=0.1)
+            time.sleep(0.5)
+        else:
+            self.ser = serial.Serial(port, baud, timeout=0.1)
+            time.sleep(2.0)  # a real board resets when the port opens
         self.raw: float | None = None
         self.hello: str | None = None
         self._prev: Outputs | None = None

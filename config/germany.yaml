@@ -1,5 +1,5 @@
 # SmartE demo house — Germany (primary market)
-# All money values are in EUR per kWh. Times are local (see timezone).
+# Money in EUR per kWh, power in kW, temperatures in °C, times local.
 
 home:
   name: Maple House (Potsdam)
@@ -11,44 +11,105 @@ home:
 
 solar:
   peak_kw: 6.0              # size of the (pretend) rooftop system
-  tilt: 35                  # degrees from horizontal
+  tilt: 35
   azimuth: 0                # Open-Meteo convention: 0 = south, -90 = east, 90 = west
-  performance_ratio: 0.85   # inverter + wiring + dirt losses
+  performance_ratio: 0.85
 
-# Photo sensor calibration (raw analogRead 0..1023 on the Arduino).
-# Run `python -m smarte calibrate --port <port>` and copy the values in here.
-sensor:
-  dark_raw: 40              # sensor covered / room light only
-  bright_raw: 900           # flashlight / lamp held right over it = full sun
+sensor:                     # photo sensor calibration: python -m smarte calibrate --port <port>
+  dark_raw: 40
+  bright_raw: 900
 
 prices:
   import:
     mode: dynamic           # fixed | dynamic | schedule
-    fixed: 0.35             # used when mode = fixed
-    source: awattar         # awattar | entsoe   (for mode = dynamic)
+    fixed: 0.35
+    source: awattar         # awattar | entsoe
     entsoe_token_env: ENTSOE_TOKEN
     fees_per_kwh: 0.17      # grid fees, levies, supplier margin (net) on top of the exchange price
     vat: 0.19
   export:
     mode: eeg_fixed         # eeg_fixed | spot | schedule | none
     eeg_rate: 0.0778        # new systems ≤10 kWp, Feb–Jul 2026 (0.0770 from Aug 2026)
-    spot_fee_per_kwh: 0.004 # direct-marketing fee, only for mode = spot
-    zero_when_spot_negative: true   # Solarspitzengesetz: no payment while the exchange price is negative
+    spot_fee_per_kwh: 0.004
+    zero_when_spot_negative: true   # Solarspitzengesetz
+
+# The household's routine (from onboarding: "Are you home during the day?")
+routine:
+  weekdays:
+    wake: "06:30"
+    leave: "07:45"          # leave out leave/back = someone stays home all day
+    back: "17:30"
+    sleep: "23:00"
+  weekend:
+    wake: "08:00"
+    sleep: "23:30"
+  quiet_hours: "22:00-07:00"                       # no noisy machines
+  meals: ["06:45-07:15", "12:30-13:15", "18:30-19:15"]
 
 house:
-  always_on_kw: 0.15        # fridge, router … (no LED)
-  rooms:                    # every room is one LED on the Arduino
-    - {name: Living room, led: 1, kw: 0.30, lights_on: ["06:30-08:00", "17:30-23:00"]}
-    - {name: Kitchen,     led: 2, kw: 0.40, lights_on: ["07:00-08:00", "12:00-13:00", "18:00-20:00"]}
-    - {name: Office,      led: 3, kw: 0.20, lights_on: ["08:30-17:00"]}
+  always_on_kw: 0.15                               # fridge, router … always running
+  cooking_kw: 2.0                                  # stove during meals, only when someone is home
+  rooms:                                           # lights: on when someone is home, awake and it's dark
+    - {name: Living room, led: 1, kw: 0.10}
+    - {name: Kitchen,     led: 2, kw: 0.10}
+    - {name: Office,      led: 3, kw: 0.08}
 
+# Heat pump that heats in winter and cools in summer ("AC / heat pump")
+climate:
+  led: 4
+  max_kw: 2.5               # electric power
+  cop_heat: 3.5             # 1 kWh electricity -> 3.5 kWh heat (at 7 °C outside)
+  cop_cool: 3.0
+  heat_below: 16            # outdoor °C: below = heating season
+  cool_above: 22            #             above = cooling season
+  comfort: {heat_to: 21, cool_to: 24, tolerance: 1.0}   # someone home and awake
+  sleep:   {min: 18.5, max: 26}
+  away:    {min: 17, max: 28}
+  store_heat_up_to: 23      # with spare sunshine: pre-heat the house up to this …
+  store_cold_down_to: 22    # … or pre-cool down to this
+  preheat_before_back_h: 2  # reach comfort temperature before people come home
+  building: {heat_loss_kw_per_k: 0.18, heat_capacity_kwh_per_k: 6.0, start_temp: 20.5, solar_gain: 0.15}
+
+water_heater:
+  led: 5
+  kw: 2.0
+  tank_kwh_per_k: 0.23      # 200 litre tank
+  min_c: 45
+  normal_c: 52
+  max_c: 65                 # store extra sunshine as hot water
+  start_c: 50
+  loss_kw: 0.05
+  draws:                    # showers etc. (only if someone is home then)
+    - {at: "06:45", kwh: 2.5}
+    - {at: "21:00", kwh: 1.5}
+
+# Machines that can be moved in time
 appliances:
-  washer:                   # the motor
+  - name: Washer
+    output: motor           # the motor on the Arduino
+    motor_speed: 200
     kw: 2.0
-    duration_min: 90
-    motor_speed: 200        # PWM 0..255 sent to the Arduino while running
-    ready_at: "07:30"       # loaded in the morning …
-    done_by: "21:00"        # … must be finished by then
+    minutes: 90
+    ready: "07:30"          # loaded in the morning
+    done_by: "21:00"
+    start: timer            # smart = app starts it | timer = delay timer set before leaving | manual = someone must be home
+    noisy: true
+  - name: Dryer
+    led: 6
+    kw: 2.5
+    minutes: 75
+    ready: after Washer     # clothes have to be moved over first …
+    done_by: "22:00"
+    start: manual           # … so someone has to be home
+    noisy: true
+  - name: Dishwasher
+    led: 7
+    kw: 1.8
+    minutes: 120
+    ready: "19:30"          # loaded after dinner
+    done_by: "+1 17:00"     # clean by tomorrow afternoon
+    start: smart
+    noisy: false
 
 ev:
   capacity_kwh: 60
@@ -56,12 +117,12 @@ ev:
   max_charge_kw: 11
   bidirectional: true       # can the car power the house (V2H)?
   max_discharge_kw: 7
-  efficiency: 0.95          # one way (charge or discharge)
-  wear_cost_per_kwh: 0.03   # battery wear when we cycle energy through the car
-  departure: "07:30"
+  efficiency: 0.95
+  wear_cost_per_kwh: 0.03
+  trip_kwh: 8               # used per commute day (car leaves/returns with the routine)
   needed_soc_at_departure: 0.50
-  reserve_soc: 0.30         # never discharge the car below this
-  plugged_in: ["00:00-24:00"]
+  reserve_soc: 0.30
 
 display:
-  ev_bar_leds: 4            # how many LEDs show the EV battery level
+  ev_bar_leds: 4
+  home_led: 8               # LED that shows "someone is home"

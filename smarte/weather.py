@@ -44,15 +44,15 @@ def _temperature_factor(temp_c: float | None) -> float:
     return max(0.75, 1 - 0.004 * max(0.0, cell - 25))
 
 
-def parse_open_meteo(data: dict, cfg: Config) -> tuple[StepSeries, StepSeries]:
-    """Returns (solar_kw series, cloud_cover % series) in 1-hour steps.
+def parse_open_meteo(data: dict, cfg: Config) -> tuple[StepSeries, StepSeries, StepSeries]:
+    """Returns (solar_kw, cloud_cover %, outdoor temperature °C) in 1-hour steps.
 
     Open-Meteo radiation values are the mean of the *preceding* hour,
     so the value stamped 13:00 belongs to 12:00–13:00.
     """
     tz = cfg.home.tz
     h = data["hourly"]
-    solar, clouds = [], []
+    solar, clouds, temps = [], [], []
     for i, ts in enumerate(h["time"]):
         end = datetime.fromisoformat(ts).replace(tzinfo=tz)
         start = end - timedelta(hours=1)
@@ -62,7 +62,9 @@ def parse_open_meteo(data: dict, cfg: Config) -> tuple[StepSeries, StepSeries]:
         solar.append(Step(start, end, round(kw, 3)))
         cc = h.get("cloud_cover", [None] * len(h["time"]))[i]
         clouds.append(Step(start, end, float(cc) if cc is not None else 0.0))
-    return StepSeries(solar), StepSeries(clouds)
+        if temp is not None:  # temperature is instantaneous at the stamp -> centre it on the stamp
+            temps.append(Step(end - timedelta(minutes=30), end + timedelta(minutes=30), float(temp)))
+    return StepSeries(solar), StepSeries(clouds), StepSeries(temps)
 
 
 # ---------- offline fallback ----------
@@ -84,13 +86,26 @@ def sun_elevation_deg(t: datetime, lat: float, lon: float) -> float:
     return math.degrees(math.asin(max(-1.0, min(1.0, cos_zen))))
 
 
+# typical monthly mean temperatures (°C): cool-continental (e.g. Potsdam) and mild coastal (e.g. Berkeley)
+_MEAN_CONTINENTAL = [0.5, 1.5, 5, 10, 14.5, 18, 20, 19.5, 15, 10, 5, 1.5]
+_MEAN_COASTAL = [10.5, 11.5, 12.5, 13.5, 15, 16.5, 17, 17.5, 18, 16.5, 13, 10.5]
+
+
+def synthetic_temperature(cfg: Config, t: datetime) -> float:
+    means = _MEAN_CONTINENTAL if abs(cfg.home.latitude) > 45 else _MEAN_COASTAL
+    amp = 4.5 if abs(cfg.home.latitude) > 45 else 5.0
+    lt = t.astimezone(cfg.home.tz)
+    hour = lt.hour + lt.minute / 60
+    return round(means[lt.month - 1] + amp * math.cos(2 * math.pi * (hour - 15) / 24), 1)
+
+
 def synthetic_forecast(cfg: Config, start: datetime, hours: int = 48,
-                       cloudiness: dict[int, float] | None = None) -> tuple[StepSeries, StepSeries]:
+                       cloudiness: dict[int, float] | None = None) -> tuple[StepSeries, StepSeries, StepSeries]:
     """Clear-sky-ish solar curve from the sun's position. cloudiness: {day_offset: 0..1}."""
     tz = cfg.home.tz
     base = start.astimezone(tz).replace(minute=0, second=0, microsecond=0)
     cloudiness = cloudiness or {}
-    solar, clouds = [], []
+    solar, clouds, temps = [], [], []
     for i in range(hours * 4):
         s = base + timedelta(minutes=15 * i)
         mid = s + timedelta(minutes=7.5)
@@ -101,7 +116,8 @@ def synthetic_forecast(cfg: Config, start: datetime, hours: int = 48,
         kw = clear * cfg.solar.peak_kw * cfg.solar.performance_ratio * (1 - 0.75 * c)
         solar.append(Step(s, s + timedelta(minutes=15), round(kw, 3)))
         clouds.append(Step(s, s + timedelta(minutes=15), c * 100))
-    return StepSeries(solar), StepSeries(clouds)
+        temps.append(Step(s, s + timedelta(minutes=15), synthetic_temperature(cfg, mid)))
+    return StepSeries(solar), StepSeries(clouds), StepSeries(temps)
 
 
 class SolarForecast:
@@ -113,6 +129,7 @@ class SolarForecast:
         self.cache_file = (cache_dir or Path(".cache")) / f"open_meteo_{cfg.home.country}.json"
         self.solar: StepSeries = StepSeries([])
         self.clouds: StepSeries = StepSeries([])
+        self.temps: StepSeries = StepSeries([])
         self.source = "none"
 
     def refresh(self, now: datetime) -> None:
@@ -121,22 +138,26 @@ class SolarForecast:
                 data = fetch_open_meteo(self.cfg)
                 self.cache_file.parent.mkdir(parents=True, exist_ok=True)
                 self.cache_file.write_text(json.dumps(data))
-                self.solar, self.clouds = parse_open_meteo(data, self.cfg)
+                self.solar, self.clouds, self.temps = parse_open_meteo(data, self.cfg)
                 self.source = "Open-Meteo"
                 return
             except Exception as e:  # network down, API change …
                 log.warning("Open-Meteo failed (%s), trying cache / offline curve", e)
                 if self.cache_file.exists():
-                    self.solar, self.clouds = parse_open_meteo(json.loads(self.cache_file.read_text()), self.cfg)
+                    self.solar, self.clouds, self.temps = parse_open_meteo(json.loads(self.cache_file.read_text()), self.cfg)
                     self.source = "Open-Meteo (cached)"
                     return
         start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        self.solar, self.clouds = synthetic_forecast(self.cfg, start)
+        self.solar, self.clouds, self.temps = synthetic_forecast(self.cfg, start)
         self.source = "offline clear-sky curve"
 
     def solar_kw(self, t: datetime) -> float:
         v = self.solar.at(t)
         return v if v is not None else 0.0
+
+    def temperature(self, t: datetime) -> float:
+        v = self.temps.at(t)
+        return v if v is not None else synthetic_temperature(self.cfg, t)
 
     def cloud_cover(self, t: datetime) -> float:
         v = self.clouds.at(t)

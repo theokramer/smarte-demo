@@ -17,7 +17,7 @@ from datetime import datetime
 from .arduino import SerialLink, SimulatedLink
 from .clock import DemoClock, RealClock
 from .config import hhmm_to_time, load_config
-from .house import HouseState, update_washer_job
+from .house import HouseState, update_jobs
 from .logbook import Logbook
 from .planner import Planner
 from .prices import PriceBook
@@ -75,17 +75,21 @@ def cmd_run(args) -> None:
 def cmd_plan(args) -> None:
     cfg, forecast, prices = _setup(args)
     now = datetime.now(cfg.home.tz)
+    if getattr(args, "date", None):
+        d = datetime.strptime(args.date, "%Y-%m-%d").date()
+        now = now.replace(year=d.year, month=d.month, day=d.day, hour=6, minute=0)
+        forecast.offline = prices.offline = True
     forecast.refresh(now)
     prices.refresh(now)
-    state = HouseState.initial(cfg)
-    update_washer_job(cfg, state, now)
+    state = HouseState.initial(cfg, now)
+    update_jobs(cfg, state, now)
     plan = Planner(cfg, forecast, prices).plan(now, state)
     cur = cfg.home.currency
     print(f"Weather: {forecast.source} · Prices: {prices.describe()}\n")
-    print("time   sun kW  house kW  washer  buy      sell")
+    print("time   sun kW  out °C  home  fixed  heat  machines  buy     sell")
     for s in plan.slots[: 24 * 4: 4]:
-        print(f"{s.start:%H:%M}  {s.solar_kw:5.1f}  {s.base_kw:7.1f}  {s.washer_kw:6.1f}  "
-              f"{cur}{s.buy:.3f}  {cur}{s.sell:.3f}")
+        print(f"{s.start:%H:%M}  {s.solar_kw:5.1f}  {s.t_out:6.1f}  {'yes ' if s.home else 'no  '}  {s.fixed_kw:5.1f}  "
+              f"{s.climate_kw:4.1f}  {s.machines_kw:8.1f}  {cur}{s.buy:.3f}  {cur}{s.sell:.3f}")
     print("\n" + "\n".join("• " + n for n in plan.notes))
 
 
@@ -116,7 +120,7 @@ def main() -> None:
 
     r = sub.add_parser("run", help="run the house")
     r.add_argument("--config", default="config/germany.yaml")
-    r.add_argument("--port", help="serial port of the Arduino (leave out to simulate it)")
+    r.add_argument("--port", help="serial port of the Arduino, or rfc2217://localhost:4000 for Wokwi (leave out to simulate it)")
     r.add_argument("--demo", action="store_true", help="fast demo clock")
     r.add_argument("--day-seconds", type=float, default=180, help="real seconds per simulated day (demo)")
     r.add_argument("--start", default="05:00", help="simulated start time (demo)")
@@ -134,6 +138,7 @@ def main() -> None:
     pl = sub.add_parser("plan", help="print the plan for the next 24 h")
     pl.add_argument("--config", default="config/germany.yaml")
     pl.add_argument("--offline", action="store_true")
+    pl.add_argument("--date", help="plan another date with built-in curves, e.g. 2026-01-15")
     pl.set_defaults(func=cmd_plan)
 
     c = sub.add_parser("calibrate", help="find dark/bright values of the photo sensor")
