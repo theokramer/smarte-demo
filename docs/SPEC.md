@@ -16,7 +16,7 @@
    **cause → effect** obvious: *"The sun is shining (4.2 kW) → the car is charging"*, with the matching Wokwi LEDs and the
    phone app changing at the same moment.
 
-The decision logic already exists and is tested (`smarte/` package, 24 tests). **Reuse it — do not rewrite it.**
+The decision logic already exists and is tested (`smarte/` package). **Reuse it — do not rewrite it.**
 
 ---
 
@@ -50,7 +50,7 @@ smarte/                         # repo root
 ├── docs/DECISIONS.md           # running log of decisions/deviations
 ├── engine/                     # = today's `smarte/` Python package (planner, controller, house physics, prices, weather)
 │   ├── smarte/ …               # moved as-is, then extended (§5)
-│   ├── config/germany.yaml, california.yaml, demo-day.yaml
+│   ├── config/germany.yaml, california.yaml, wokwi.yaml
 │   └── tests/
 ├── backend/                    # FastAPI service + worker, imports engine
 │   ├── app/ (api/, models/, services/, notifications/, live/)
@@ -207,7 +207,10 @@ runner, arduino link, dashboard. **Keep all existing tests green.** Extensions:
 3. **Baseline ("without SmartE")** (`engine/smarte/baseline.py`): run the same day with naive behaviour — machines
    start when loaded (washer 07:30, dishwasher 19:30, dryer right after washer), heat pump simple thermostat at comfort
    temperature, water heater thermostat 52 °C, car charges at full power on arrival, surplus always exported.
-   Expose `savings_today = baseline_cost − smarte_cost` live (both integrated tick by tick).
+   Expose `savings_today = baseline_cost − smarte_cost` live (both integrated tick by tick), as a **fair count**: energy
+   carried into tomorrow (fuller car, hot water) is valued at the price it replaces, and a postponed job counts as a cost
+   tomorrow, not a saving today. If the car stays home all day, the baseline car charges at full power from the start of the
+   day up to the level SmartE reaches.
 4. **Story events** (`engine/smarte/story.py`): compare consecutive `Decision`s and emit `StoryEvent`s (§8.3) with
    `cause`, `effect`, `caption`, `detail`, `highlight` (which house parts / LEDs / app screen), `severity`.
    Debounce: an effect must persist ≥ 10 simulated minutes (or be a discrete event) before it becomes a story.
@@ -215,6 +218,13 @@ runner, arduino link, dashboard. **Keep all existing tests green.** Extensions:
    time, savings estimate, kind (`manual_task`, `auto`, `info`), deep link. Wording rules: §4.4.
 6. **Money estimates:** per job "saves about X vs. running it at its usual time" (baseline comparison per job).
 7. **Battery support** (home battery, optional): same logic as bidirectional EV but always home; LED channel spare.
+8. **Year validation** (`make validate`): 365 continuous days for DE and CA (synthetic weather and prices, a decision every
+   5 min). Checked every day: comfort whenever someone is home and awake, hot water never below minimum, car never leaves
+   below its departure level, machines finish by their deadline, no noisy machine in quiet hours, no manual start with nobody
+   home, no export at negative prices, exact energy balance. Prints a report (violations with dates, yearly savings). Any
+   violation is fixed in the engine. A short version (4 representative weeks) is part of `make test`.
+9. **Replay a real past day** (`run --replay 2026-06-20`): Open-Meteo historical weather + aWATTar historical prices for a
+   given date, with the same offline fallback.
 
 ---
 
@@ -391,6 +401,12 @@ Each event: `{id, t, cause{kind,label,value}, effect{kind,label,value}, caption,
 
 ### 8.4 Scripted demo day (`demo/scenarios/demo-day-de.yaml`)
 Deterministic so every rehearsal looks the same; live overrides (Wokwi slider, keys) still work.
+
+**Rule: only the world is simulated.** Scenario files contain **inputs only**: routine (including outings), load times, start
+temperatures, weather, prices. They never contain outcomes; a schema check rejects outcome fields. Chapter titles describe what
+happens in the world ("11:00 a cloud passes"), not what the engine does. Every Director caption comes from a real engine
+decision. The story is whatever really happens. The file below shows the shape; the real values are in the scenario file and
+changes are logged in `docs/DECISIONS.md`.
 ```yaml
 date: 2026-06-20          # a Saturday: family home, car home all day
 market: DE
@@ -402,17 +418,16 @@ prices: {import: dynamic_typical_summer, negative_hours: ["12:00-15:00"], export
 routine: {weekend: {wake: "07:00", sleep: "23:00"}}
 start_state: {ev_soc: 0.45, tank_c: 48, t_in: 20.5}
 chapters:   # shown in the timeline; ←/→ jump here
-  - {at: "05:30", title: "Night — house asleep, heat pump keeps 18.5 °C"}
-  - {at: "06:30", title: "Warming up before you wake"}
-  - {at: "07:30", title: "Your morning plan arrives"}
-  - {at: "09:00", title: "Sun rises — water heats for free"}
-  - {at: "10:00", title: "Strong sun — the car charges"}
-  - {at: "11:00", title: "A cloud — everything waits"}
-  - {at: "11:30", title: "Sun is back — the washer starts"}
-  - {at: "12:00", title: "Selling pays nothing — the car takes it all"}
-  - {at: "16:00", title: "Pricey hours coming — store warmth/coolness"}
-  - {at: "18:00", title: "Expensive evening — the car powers the house"}
-  - {at: "22:00", title: "Today you saved €X"}
+  - {at: "05:30", title: "Night — the family is asleep"}
+  - {at: "07:00", title: "The family wakes up"}
+  - {at: "09:00", title: "The sun climbs"}
+  - {at: "11:00", title: "A cloud passes"}
+  - {at: "11:30", title: "The sun is back"}
+  - {at: "12:00", title: "The exchange price goes negative"}
+  - {at: "13:00", title: "The family goes out"}
+  - {at: "16:00", title: "The family comes home"}
+  - {at: "18:30", title: "Dinner, and power gets expensive"}
+  - {at: "22:00", title: "The day ends"}
 ```
 Also `demo-day-ca.yaml` (Berkeley, USD, PG&E 4–9 pm peak, Net Billing export) and a winter variant
 (`demo-day-de-winter.yaml`, heat pump story).
@@ -455,6 +470,7 @@ Also `demo-day-ca.yaml` (Berkeley, USD, PG&E 4–9 pm peak, Net Billing export) 
   (VS Code: F1 › Wokwi: Start Simulator — tab must stay visible), 3) connect to `rfc2217://localhost:4000` (retry until up),
   4) boot iOS Simulator with the app, 5) open `http://localhost:8000/director` in the browser.
   If Wokwi or the Simulator is not available, the Director still runs with its own house view (graceful degradation).
+- `make validate` — run 365 days for DE and CA and print the violations and yearly savings (§5.8).
 - `make rehearse` — run the scenario at ×20 headless and print the story events in order (sanity check before presenting).
 
 ---
@@ -463,8 +479,8 @@ Also `demo-day-ca.yaml` (Berkeley, USD, PG&E 4–9 pm peak, Net Billing export) 
 
 | M | Deliverable | Done when |
 |---|---|---|
-| 0 | Monorepo restructure, `make test` green | existing 24 engine tests pass from `engine/` |
-| 1 | Engine: scenario clock, sun source modes, baseline, story events, today-items | new unit tests; `make rehearse` prints all §8.3 events for demo-day-de |
+| 0 | Monorepo restructure, `make test` green | existing engine tests pass from `engine/` |
+| 1 | Engine: scenario clock with inputs-only schema check, sun source modes, baseline with fair count, story events, today-items, year validation, replay | new unit tests; `make rehearse` prints all §8.3 events for demo-day-de; `make validate` reports no violations for DE and CA |
 | 2 | Wokwi house | diagram matches §7 table; LEDs follow the engine; slider changes sun within 1 s |
 | 3 | Backend: models, migrations, onboarding + daily APIs, live WS, demo control | API tests; OpenAPI docs at `/docs` |
 | 4 | Director | layout §8.2, cause→effect highlighting, flows, captions, keys, chapters, speaker notes |

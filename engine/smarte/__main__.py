@@ -1,9 +1,10 @@
 """Command line.
 
-  python -m smarte run --config config/germany.yaml                      # real time, simulated Arduino
-  python -m smarte run --config config/germany.yaml --port /dev/cu.usbmodem1101
-  python -m smarte run --config config/germany.yaml --demo                # 1 day = 3 minutes
-  python -m smarte plan --config config/germany.yaml                      # show today's plan
+  python -m smarte run                                                    # real time, simulated Arduino
+  python -m smarte run --port /dev/cu.usbmodem1101
+  python -m smarte run --demo                                             # 1 day = 3 minutes
+  python -m smarte run --config engine/config/california.yaml             # Germany is the default
+  python -m smarte plan                                                   # show today's plan
   python -m smarte calibrate --port /dev/cu.usbmodem1101                  # photo sensor min/max
   python -m smarte ports                                                  # list serial ports
 """
@@ -13,6 +14,7 @@ import argparse
 import logging
 import time
 from datetime import datetime
+from pathlib import Path
 
 from .arduino import SerialLink, SimulatedLink, calibration_range
 from .clock import DemoClock, RealClock
@@ -23,6 +25,8 @@ from .planner import Planner
 from .prices import PriceBook
 from .runner import Runner
 from .weather import SolarForecast
+
+DEFAULT_CONFIG = str(Path(__file__).resolve().parents[1] / "config" / "germany.yaml")
 
 
 def _setup(args):
@@ -127,7 +131,7 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     r = sub.add_parser("run", help="run the house")
-    r.add_argument("--config", default="config/germany.yaml")
+    r.add_argument("--config", default=DEFAULT_CONFIG)
     r.add_argument("--port", help="serial port of the Arduino, or rfc2217://localhost:4000 for Wokwi (leave out to simulate it)")
     r.add_argument("--demo", action="store_true", help="fast demo clock")
     r.add_argument("--day-seconds", type=float, default=180, help="real seconds per simulated day (demo)")
@@ -144,7 +148,7 @@ def main() -> None:
     r.set_defaults(func=cmd_run)
 
     pl = sub.add_parser("plan", help="print the plan for the next 24 h")
-    pl.add_argument("--config", default="config/germany.yaml")
+    pl.add_argument("--config", default=DEFAULT_CONFIG)
     pl.add_argument("--offline", action="store_true")
     pl.add_argument("--date", help="plan another date with built-in curves, e.g. 2026-01-15")
     pl.set_defaults(func=cmd_plan)

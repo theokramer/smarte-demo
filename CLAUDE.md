@@ -15,19 +15,23 @@ Python program that decides, from **weather forecast** (sun + outdoor temperatur
 **routine** (who is home when) and the **photo sensor** (= the sun), what the house does with its solar power, and
 sends simple commands to the Arduino. See `README.md` for usage.
 
+Monorepo: `engine/` (this Python package, config, tests), `demo/` (sketch, Wokwi), `docs/` (`SPEC.md` = source of truth,
+`DECISIONS.md` = deviations). `backend/` and `ios/` follow in later milestones (SPEC §11).
+
 ```
-smarte/config.py      YAML config -> dataclasses (routine, rooms, climate, water heater, appliances, ev)
-smarte/house.py       who is home, fixed loads, heat-pump & water-tank physics, machine jobs, commuting car
-smarte/weather.py     Open-Meteo (irradiance on tilted panels + temperature) + offline curves
-smarte/prices.py      aWATTar / ENTSO-E day-ahead (DE), time-of-use schedules (US), EEG / spot feed-in
-smarte/planner.py     36 h plan in 15-min slots: machine start times, expensive/cheap hours, EV strategy
-smarte/controller.py  decision every tick (priority order below) + per-device status texts
-smarte/runner.py      main loop; overrides for sun / outdoor temp / someone home (dashboard)
-smarte/dashboard.*    browser dashboard on http://localhost:8000 (stdlib only)
-smarte/arduino.py     serial protocol, SerialLink (real port or rfc2217:// URL), SimulatedLink
-arduino/smarte_house/smarte_house.ino   Arduino sketch (UNO R4 WiFi; also compiles for classic Uno)
-config/germany.yaml, config/california.yaml
-tests/test_smarte.py  24 tests incl. full simulated days (energy balance, comfort kept)
+engine/smarte/config.py      YAML config -> dataclasses (routine, rooms, climate, water heater, appliances, ev)
+engine/smarte/house.py       who is home, fixed loads, heat-pump & water-tank physics, machine jobs, commuting car
+engine/smarte/weather.py     Open-Meteo (irradiance on tilted panels + temperature) + offline curves
+engine/smarte/prices.py      aWATTar / ENTSO-E day-ahead (DE), time-of-use schedules (US), EEG / spot feed-in
+engine/smarte/planner.py     36 h plan in 15-min slots: machine start times, expensive/cheap hours, EV strategy
+engine/smarte/controller.py  decision every tick (priority order below) + per-device status texts
+engine/smarte/runner.py      main loop; overrides for sun / outdoor temp / someone home (dashboard)
+engine/smarte/dashboard.*    browser dashboard on http://localhost:8000 (stdlib only)
+engine/smarte/arduino.py     serial protocol, SerialLink (real port or rfc2217:// URL), SimulatedLink
+demo/arduino/smarte_house/smarte_house.ino   Arduino sketch (UNO R4 WiFi; also compiles for classic Uno)
+demo/wokwi/           diagram.json, wokwi.toml, build/ (open this folder in VS Code for Wokwi)
+engine/config/germany.yaml, california.yaml, wokwi.yaml
+engine/tests/test_smarte.py  tests incl. full simulated days (energy balance, comfort kept)
 ```
 
 ### Decision order every tick
@@ -47,8 +51,9 @@ Failsafe: 5 s without messages → motor off. Default pins are at the top of the
 
 ### Run / test
 ```
-python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
-python -m pytest -q
+make setup && source .venv/bin/activate
+make test                                             # = python -m pytest -q engine/tests
+make compile                                          # sketch -> demo/wokwi/build
 python -m smarte run --demo --open                    # 1 day = 3 min, simulated Arduino, dashboard
 python -m smarte run --demo --port <port|rfc2217://localhost:4000> --open
 python -m smarte calibrate --port <port>              # photo sensor dark/bright -> config
@@ -60,24 +65,10 @@ python -m smarte calibrate --port <port>              # photo sensor dark/bright
 - The sketch compiles for `arduino:avr:uno` with arduino-cli and runs in Wokwi. Not yet compiled for the UNO R4 WiFi.
 - California prices in the config are illustrative.
 
-## NEXT TASK: Wokwi simulation connected to this program
-Goal: see a simulated Arduino circuit react to the real Python program (instead of the built-in `SimulatedLink`).
-Tinkercad can't do this (no serial bridge); Wokwi for VS Code can forward the simulated serial port via RFC2217.
-
-Plan:
-1. Create `wokwi/` (or put files in the project root as Wokwi expects) with:
-   - `diagram.json`: `wokwi-arduino-uno` + LEDs with resistors on the sketch's pins (D2,D3,D4 rooms yellow; D10 heat pump red;
-     D13 water heater orange; A1 dryer; A2 dishwasher; A3 home blue; D5–D8 EV bar green; D12 grid buy red; D11 grid sell green),
-     a photoresistor on A0 (`wokwi-photoresistor-sensor`, AO → A0; it reads LOWER when brighter — the program supports
-     inverted calibration), and something for the washer on D9 (Wokwi has no DC motor: use an LED or a servo + adapt the sketch).
-     Use clear part labels so the board reads like the house.
-   - `wokwi.toml` with `firmware`/`elf` pointing to the compiled sketch and `rfc2217ServerPort = 4000`.
-2. Compile the sketch for `arduino:avr:uno` with arduino-cli (`brew install arduino-cli`, `arduino-cli core install arduino:avr`,
-   `arduino-cli compile --fqbn arduino:avr:uno --output-dir build arduino/smarte_house`).
-3. Start the simulator in VS Code (keep its tab visible), then
-   `python -m smarte calibrate --port rfc2217://localhost:4000` (move the light slider) → put values in the config, and
-   `python -m smarte run --demo --port rfc2217://localhost:4000 --open`.
-4. Add the Wokwi steps to README.md and keep the tests green.
+## Scenario rule
+Only the world is simulated. Scenario files hold inputs only (routine, load times, start temperatures, weather, prices), never
+outcomes, and a schema check rejects outcome fields. Chapter titles describe the world, and every Director caption comes from
+a real engine decision. See `docs/SPEC.md` §8.4.
 
 ## Design files (Figma)
 - App design: https://www.figma.com/design/UGwpwI24XSYrrIs6Hw86gR — page **"SmartE · Simple (v3)"** is the latest:
@@ -92,4 +83,4 @@ Plan:
 ## Conventions
 - Python 3.9+ compatible, only small dependencies (requests, PyYAML, pyserial). No new heavy libraries without a reason.
 - Every decision must be explainable in one plain sentence (`reason`, device status texts).
-- Keep `python -m pytest -q` green; add a test for every behaviour change.
+- Keep `make test` green; add a test for every behaviour change.

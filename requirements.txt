@@ -1,5 +1,0 @@
-requests>=2.31
-PyYAML>=6.0
-pyserial>=3.5
-tzdata  # time zones on Windows
-pytest>=8.0

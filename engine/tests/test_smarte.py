@@ -19,7 +19,8 @@ from smarte.prices import PriceBook, parse_awattar, parse_entsoe
 from smarte.runner import Runner
 from smarte.weather import SolarForecast, parse_open_meteo
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1]     # engine/
+REPO = ROOT.parent
 DE = load_config(ROOT / "config/germany.yaml")
 CA = load_config(ROOT / "config/california.yaml")
 TZ = DE.home.tz
@@ -271,7 +272,7 @@ def test_wokwi_config_only_changes_the_sensor():
 
 
 def test_wokwi_diagram_matches_the_sketch_pins():
-    sketch = (ROOT / "arduino/smarte_house/smarte_house.ino").read_text(encoding="utf-8")
+    sketch = (REPO / "demo/arduino/smarte_house/smarte_house.ino").read_text(encoding="utf-8")
 
     def pins(name):
         body = re.search(name + r"\[\]\s*=\s*\{(.*?)\}", sketch).group(1)
@@ -285,7 +286,7 @@ def test_wokwi_diagram_matches_the_sketch_pins():
     wanted = {"heatpump": leds["heatpump"], "water": leds["water"], "sell": pin("GRID_SELL_PIN"),
               "washer": pin("MOTOR_PIN")}             # the simulator shows a reduced house
 
-    d = json.loads((ROOT / "diagram.json").read_text(encoding="utf-8"))
+    d = json.loads((REPO / "demo/wokwi/diagram.json").read_text(encoding="utf-8"))
     ids = [p["id"] for p in d["parts"]]
     assert len(ids) == len(set(ids))
     wires = {frozenset(c[:2]) for c in d["connections"]}
