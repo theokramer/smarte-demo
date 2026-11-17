@@ -221,7 +221,7 @@ runner, arduino link, dashboard. **Keep all existing tests green.** Extensions:
 8. **Year validation** (`make validate`): 365 continuous days for DE and CA (synthetic weather and prices, a decision every
    5 min). Checked every day: comfort whenever someone is home and awake, hot water never below minimum, car never leaves
    below its departure level, machines finish by their deadline, no noisy machine in quiet hours, no manual start with nobody
-   home, no export at negative prices, exact energy balance. Prints a report (violations with dates, yearly savings). Any
+   home, no export when it costs money, exact energy balance. Prints a report (violations with dates, yearly savings). Any
    violation is fixed in the engine. A short version (4 representative weeks) is part of `make test`.
 9. **Replay a real past day** (`run --replay 2026-06-20`): Open-Meteo historical weather + aWATTar historical prices for a
    given date, with the same offline fallback.

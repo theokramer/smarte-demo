@@ -10,7 +10,8 @@ import logging
 import math
 import os
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Optional
 
 import requests
 
@@ -120,9 +121,10 @@ class Schedule:
 # ---------- the price book used by planner and controller ----------
 
 class PriceBook:
-    def __init__(self, cfg: Config, offline: bool = False):
+    def __init__(self, cfg: Config, offline: bool = False, replay_day: Optional[date] = None):
         self.cfg = cfg
         self.offline = offline
+        self.replay_day = replay_day      # a real past day: the exchange prices of that day
         self.imp = cfg.prices["import"]
         self.exp = cfg.prices["export"]
         self.spot: StepSeries = StepSeries([])
@@ -148,6 +150,11 @@ class PriceBook:
             return
         start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         end = start + timedelta(days=2)
+        if self.replay_day:
+            if self.spot_source.startswith("history"):
+                return                                # the past doesn't change
+            start = datetime.combine(self.replay_day - timedelta(days=1), time(0), tzinfo=self.cfg.home.tz)
+            end = start + timedelta(days=3)
         if not self.offline:
             try:
                 if self.imp.get("source", "awattar") == "entsoe":
@@ -160,10 +167,12 @@ class PriceBook:
                     self.spot = parse_awattar(fetch_awattar(start, end))
                     self.spot_source = "aWATTar day-ahead"
                 if len(self.spot):
+                    if self.replay_day:
+                        self.spot_source = f"history: {self.spot_source} {self.replay_day.isoformat()}"
                     return
             except Exception as e:
                 log.warning("Exchange prices failed (%s), using offline curve", e)
-        self.spot = synthetic_spot(self.cfg, start)
+        self.spot = synthetic_spot(self.cfg, start, hours=int((end - start).total_seconds() // 3600) + 24)
         self.spot_source = "offline price curve"
 
     def spot_at(self, t: datetime) -> float | None:
@@ -204,10 +213,11 @@ class PriceBook:
         raise ValueError(f"unknown export mode {mode}")
 
     def export_allowed(self, t: datetime) -> bool:
-        """No feeding in at a negative price, even if the tariff still pays 0: the grid has too much already."""
+        """Feeding in is forbidden when it costs money. With `grid_friendly_curtailment` the panels also hold back
+        at a negative exchange price when the tariff still pays 0, to help the grid (it is allowed under EEG)."""
         if self.sell(t) < 0:
             return False
-        if self._overridden(self.sell_override, t):
+        if not self.exp.get("grid_friendly_curtailment", False) or self._overridden(self.sell_override, t):
             return True
         spot = self.spot_at(t)
         return spot is None or spot >= 0

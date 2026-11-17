@@ -51,6 +51,13 @@
   button.auto.on { background: var(--green); color: #fff; border-color: var(--green); }
   ul.notes, ul.events { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
   ul.notes li, ul.events li { margin: 3px 0; }
+  .story { font-size: 20px; margin-bottom: 8px; }
+  .tl { display: flex; align-items: center; gap: 10px; }
+  .lamp { width: 28px; height: 28px; border-radius: 50%; background: #d9d9d2; opacity: .35; }
+  .lamp.on { opacity: 1; box-shadow: 0 0 14px currentColor; }
+  .lamp.r { color: #d8432f; } .lamp.y { color: #e6ba4b; } .lamp.g { color: #3e9b4f; }
+  .lamp.on.r { background: #d8432f; } .lamp.on.y { background: #e6ba4b; } .lamp.on.g { background: #3e9b4f; }
+  .tltext { font-size: 15px; }
   ul.events { list-style: none; padding-left: 0; font-variant-numeric: tabular-nums; }
   .src { font-size: 12px; color: var(--muted); margin-top: 8px; }
   canvas { width: 100%; height: 170px; display: block; }
@@ -140,6 +147,13 @@
 
   <div class="col">
     <section class="card">
+      <h2>Arduino</h2>
+      <div class="tl"><span id="tlR" class="lamp r"></span><span id="tlG" class="lamp g"></span>
+        <span id="tlText" class="tltext">–</span></div>
+      <p class="tltext" id="washer">–</p>
+      <p class="meta" id="board">–</p>
+    </section>
+    <section class="card">
       <h2>What it does right now</h2>
       <p class="why" id="why">–</p>
       <div class="prices"><span class="pill buy" id="buy">buy –</span><span class="pill sell" id="sell">sell –</span></div>
@@ -156,6 +170,8 @@
         <span class="seg" id="homeSeg"><button data-v="auto" class="on">Routine</button><button data-v="1">Home</button><button data-v="0">Away</button></span><span></span>
       </div>
     </section>
+    <section class="card"><h2>Story</h2><div id="story" class="story">–</div><ul class="events" id="stories"></ul></section>
+    <section class="card"><h2>Today (app)</h2><ul class="notes" id="today"></ul></section>
     <section class="card"><h2>The plan</h2><ul class="notes" id="notes"></ul></section>
     <section class="card"><h2>What happened</h2><ul class="events" id="events"></ul></section>
   </div>
@@ -244,7 +260,17 @@ function draw(s) {
   $("sell").textContent = `sell ${s.currency}${s.sell.toFixed(3)}/kWh`;
   $("devices").innerHTML = Object.entries(s.devices).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
   $("notes").innerHTML = s.notes.map(n => `<li>${esc(n)}</li>`).join("");
+  const LT = {G: "green — we use our own energy and sell what's left", R: "red — we buy from the grid", O: "off"};
+  $("washer").textContent = s.circuit.washer > 0 ? "⟲ washer (servo) running" : "washer (servo) at rest";
+  for (const c of "RG") $("tl" + c).classList.toggle("on", s.light === c);
+  $("tlText").textContent = LT[s.light] || "–";
+  $("board").textContent = `board: ${s.board}` + (s.sensor_raw != null ? ` · photo sensor raw ${Math.round(s.sensor_raw)}` : "");
   $("events").innerHTML = s.events.map(e => `<li>${esc(e)}</li>`).join("") || "<li>–</li>";
+  const st = s.stories || [];
+  $("story").innerHTML = st.length ? `<b>${esc(st[0].caption)}</b><br><span class="meta">${esc(st[0].detail)}</span>` : "–";
+  $("stories").innerHTML = st.slice(1).map(e => `<li>${esc(e.t.slice(11))}  ${esc(e.caption)}</li>`).join("");
+  $("today").innerHTML = (s.today || []).map(i => `<li><b>${esc(i.title)}</b> — ${esc(i.subtitle)}`
+    + (i.saves >= 0.01 ? ` · saves ${s.currency}${i.saves.toFixed(2)}` : "") + `</li>`).join("") || "<li>–</li>";
   $("sources").textContent = s.sources;
 
   // controls reflect the current state

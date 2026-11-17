@@ -32,7 +32,7 @@ RULES = {
     "deadline": "machines finish by their deadline",
     "quiet_hours": "no noisy machine in quiet hours",
     "manual_start": "no manual start with nobody home",
-    "negative_export": "no export at negative prices",
+    "negative_export": "no export when it costs money",
     "energy_balance": "exact energy balance",
 }
 
@@ -157,6 +157,10 @@ class Report:
     energy: dict = field(default_factory=dict)
     money: float = 0.0
     ticks: int = 0
+    water: dict = field(default_factory=lambda: {"grid_kwh": 0.0, "expensive_kwh": 0.0, "expensive_h": 0.0, "days": set()})
+    savings: list = field(default_factory=list)         # DaySavings per day
+    baseline_energy: dict = field(default_factory=dict)
+    baseline_money: float = 0.0
 
     def add(self, rule: str, t: datetime, detail: str, worst: float = 0.0) -> None:
         key = (rule, t.date())
@@ -175,13 +179,31 @@ class Report:
     def count(self, rule: str) -> int:
         return sum(1 for r, _ in self.violations if r == rule)
 
+    def savings_text(self) -> list:
+        if not self.savings:
+            return []
+        cur, b = self.cfg.home.currency, self.baseline_energy
+        fair = sum(x.saved for x in self.savings)
+        raw = sum(x.raw_saved for x in self.savings)
+        months: dict = {}
+        for x in self.savings:
+            months[x.day.month] = months.get(x.day.month, 0.0) + x.saved
+        return [f"  without SmartE: bought {b['bought']:.0f} kWh, sold {b['sold']:.0f} kWh, net {cur}{-self.baseline_money:.0f}",
+                f"  saved: {cur}{fair:.0f} fair count ({cur}{raw:.0f} before the carry-over adjustment), "
+                f"{sum(1 for x in self.savings if x.saved < 0)} days with a negative result",
+                "  by month: " + " ".join(f"{m}:{cur}{v:.0f}" for m, v in months.items())]
+
     def text(self, max_per_rule: Optional[int] = None) -> str:
         c = self.cfg
         cur = c.home.currency
-        e = self.energy
+        e, w = self.energy, self.water
         out = [f"{c.home.name}: {self.days} days from {self.first}, {self.ticks} decisions",
                f"  sun {e['solar']:.0f} kWh · bought {e['bought']:.0f} · sold {e['sold']:.0f} · curtailed {e['curtailed']:.0f} · "
-               f"driving {e['driving']:.0f} · backup heater {e['backup']:.0f} · net electricity {cur}{-self.money:.0f}", ""]
+               f"driving {e['driving']:.0f} · backup heater {e['backup']:.0f} · net electricity {cur}{-self.money:.0f}",
+               f"  uses: house {e['house']:.0f} kWh (heat pump {e['climate']:.0f}, water {e['water']:.0f}, machines {e['machines']:.0f}) · "
+               f"car {e['ev_in']:.0f}",
+               f"  hot water from the grid: {w['grid_kwh']:.0f} kWh, of which in expensive hours {w['expensive_kwh']:.0f} kWh "
+               f"({w['expensive_h']:.0f} h on {len(w['days'])} days)"] + self.savings_text() + [""]
         for rule, text in RULES.items():
             n = self.count(rule)
             out.append(f"  {'OK  ' if n == 0 else 'FAIL'} {text}: {n} day(s)")
@@ -224,10 +246,8 @@ def check_tick(cfg: Config, rep: Report, d: Decision, runner: Runner, before: di
             rep.add("deadline", t, f"{a.name} still waiting after its deadline {a.done_by.on(j.cycle, t.tzinfo):%a %H:%M}", 1)
         if j.state == "running" and a.noisy and in_any(cfg.routine.quiet_hours, t):
             rep.add("quiet_hours", t, f"{a.name} running in quiet hours (done {j.end:%H:%M})")
-    spot = runner.prices.spot_at(t)
-    if d.grid_export_kw > EPS and (d.sell < 0 or (spot is not None and spot < 0)):
-        rep.add("negative_export", t, f"sold {d.grid_export_kw:.1f} kW, exchange price {spot if spot is not None else d.sell:.3f}",
-                d.grid_export_kw)
+    if d.grid_export_kw > EPS and not runner.prices.export_allowed(t):
+        rep.add("negative_export", t, f"sold {d.grid_export_kw:.1f} kW at {d.sell:.3f}", d.grid_export_kw)
     gap = (d.solar_kw + d.grid_import_kw + d.ev_discharge_kw
            - d.house_kw - d.ev_charge_kw - d.grid_export_kw - d.curtailed_kw)
     if abs(gap) > BALANCE_TOL_KW:
@@ -238,6 +258,18 @@ def check_tick(cfg: Config, rep: Report, d: Decision, runner: Runner, before: di
             - (st.energy["driving"] - before["driving"])
         if abs(expected - st.ev_soc_kwh) > 1e-6:
             rep.add("energy_balance", t, f"car off by {st.ev_soc_kwh - expected:+.6f} kWh", abs(expected - st.ev_soc_kwh))
+
+
+def count_water(rep: Report, d: Decision, runner: Runner) -> None:
+    """Hot water bought from the grid, and how much of it in expensive hours."""
+    from_grid = min(d.water_kw, d.grid_import_kw) * STEP_S / 3600
+    if from_grid <= 0:
+        return
+    rep.water["grid_kwh"] += from_grid
+    if d.buy >= runner.plan.expensive_price:
+        rep.water["expensive_kwh"] += from_grid
+        rep.water["expensive_h"] += STEP_S / 3600
+        rep.water["days"].add(d.time.date())
 
 
 def run(cfg: Config, first: date, days: int, world: Optional[World] = None, on_tick=None) -> Report:
@@ -255,11 +287,14 @@ def run(cfg: Config, first: date, days: int, world: Optional[World] = None, on_t
                   "dt_h": 0.0 if runner.last is None else STEP_S / 3600}
         d = runner.step()
         check_tick(cfg, rep, d, runner, before)
+        count_water(rep, d, runner)
         if on_tick:
             on_tick(d, runner)
         rep.ticks += 1
         clock.advance(STEP_S)
     rep.energy, rep.money = runner.state.energy, runner.state.money
+    rep.savings = runner.compare.all_days()
+    rep.baseline_energy, rep.baseline_money = runner.compare.baseline.state.energy, runner.compare.baseline.state.money
     return rep
 
 
@@ -270,7 +305,7 @@ def run_weeks(cfg: Config, weeks: list[date] = WEEKS) -> list[Report]:
 
 
 def validate_one(job: tuple) -> tuple[str, int]:
-    path, days, max_per_rule, seed = job
-    cfg = load_config(path)
+    path, days, max_per_rule, seed, export = job
+    cfg = load_config(path, {"prices": {"export": export}} if export else None)
     rep = run(cfg, date(2026, 1, 1), days, World(cfg, date(2026, 1, 1), days, seed))
     return rep.text(max_per_rule), len(rep.violations)

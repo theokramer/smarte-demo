@@ -12,6 +12,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from .today import today_items
+
 HTML = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
 ADMIN_HTML = (Path(__file__).parent / "admin.html").read_text(encoding="utf-8")
 
@@ -55,6 +57,7 @@ def snapshot(runner) -> dict:
     if d is None:
         return {"ready": False}
     o = d.outputs
+    running = {n: j.end for n, j in st.jobs.items() if j.state == "running"}
     machines = []
     for a in cfg.appliances:
         j = st.jobs.get(a.name)
@@ -79,6 +82,9 @@ def snapshot(runner) -> dict:
         "machines": machines,
         "devices": d.devices,
         "events": [f"{t}  {e}" for t, e in runner.events[-8:]][::-1],
+        "stories": [s.to_dict() for s in runner.stories[-6:]][::-1],
+        "today": [i.to_dict() for i in today_items(cfg, plan, d.time, "en", running)] if plan else [],
+        "saved_today": round(runner.compare.today.saved, 2) if runner.compare.today else None,
         "ev": None if not cfg.ev else {
             "soc": round(d.ev_soc, 3), "level": o.ev_level, "bars": cfg.ev_bar_leds, "mode": o.ev_mode,
             "home": d.car_home, "charge_kw": round(d.ev_charge_kw, 2), "discharge_kw": round(d.ev_discharge_kw, 2)},
@@ -93,6 +99,9 @@ def snapshot(runner) -> dict:
         "circuit": {"washer": o.motor, "heat_pump": bool(c and o.leds.get(c.led)),
                     "water": bool(cfg.water and o.leds.get(cfg.water.led)), "selling": o.grid == "S"},
         "sun_source": runner.sun_source,
+        "light": o.light,
+        "board": getattr(runner.link, "hello", None) or ("simulated" if not hasattr(runner.link, "ser") else "no answer"),
+        "sensor_raw": runner.link.read_sensor(d.time) if hasattr(runner.link, "ser") else None,
         "history": runner.history[-120:],
         "sources": f"Weather: {runner.forecast.source} · Prices: {runner.prices.describe()}",
     }

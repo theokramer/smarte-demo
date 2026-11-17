@@ -8,8 +8,9 @@ from __future__ import annotations
 import json
 import logging
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+from typing import Optional
 
 import requests
 
@@ -19,6 +20,9 @@ from .series import Step, StepSeries
 log = logging.getLogger(__name__)
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+# a past day: reanalysis (ERA5, ~5 days behind), else the archived forecasts for days it doesn't have yet
+OPEN_METEO_HISTORY = ("https://archive-api.open-meteo.com/v1/archive",
+                      "https://historical-forecast-api.open-meteo.com/v1/forecast")
 
 
 def fetch_open_meteo(cfg: Config, days: int = 2, timeout: float = 15) -> dict:
@@ -34,6 +38,30 @@ def fetch_open_meteo(cfg: Config, days: int = 2, timeout: float = 15) -> dict:
     r = requests.get(OPEN_METEO_URL, params=params, timeout=timeout)
     r.raise_for_status()
     return r.json()
+
+
+def fetch_open_meteo_history(cfg: Config, first: date, last: date, timeout: float = 20) -> dict:
+    """Hourly weather that really happened, first..last (inclusive)."""
+    params = {
+        "latitude": cfg.home.latitude, "longitude": cfg.home.longitude,
+        "hourly": "global_tilted_irradiance,temperature_2m,cloud_cover",
+        "tilt": cfg.solar.tilt, "azimuth": cfg.solar.azimuth, "timezone": cfg.home.timezone,
+        "start_date": first.isoformat(), "end_date": last.isoformat(),
+    }
+    err: Exception = RuntimeError("no history source")
+    for url in OPEN_METEO_HISTORY:
+        try:
+            r = requests.get(url, params=params, timeout=timeout)
+            r.raise_for_status()
+            data = r.json()
+            gti = data.get("hourly", {}).get("global_tilted_irradiance", [])
+            if gti and sum(v is None for v in gti) <= len(gti) // 4:
+                data["_source"] = url
+                return data
+            err = RuntimeError(f"{url}: no irradiance for these days yet")
+        except Exception as e:      # try the next source
+            err = e
+    raise err
 
 
 def _temperature_factor(temp_c: float | None) -> float:
@@ -129,9 +157,11 @@ def synthetic_forecast(cfg: Config, start: datetime, hours: int = 48,
 class SolarForecast:
     """Keeps the latest forecast; refreshes from Open-Meteo, falls back to synthetic data."""
 
-    def __init__(self, cfg: Config, offline: bool = False, cache_dir: Path | None = None):
+    def __init__(self, cfg: Config, offline: bool = False, cache_dir: Path | None = None,
+                 replay_day: Optional[date] = None):
         self.cfg = cfg
         self.offline = offline
+        self.replay_day = replay_day      # a real past day: the weather that really happened (forecast = what came)
         self.cache_file = (cache_dir or Path(".cache")) / f"open_meteo_{cfg.home.country}.json"
         self.solar: StepSeries = StepSeries([])
         self.clouds: StepSeries = StepSeries([])
@@ -139,6 +169,8 @@ class SolarForecast:
         self.source = "none"
 
     def refresh(self, now: datetime) -> None:
+        if self.replay_day:
+            return self._refresh_replay()
         if not self.offline:
             try:
                 data = fetch_open_meteo(self.cfg)
@@ -156,6 +188,29 @@ class SolarForecast:
         start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         self.solar, self.clouds, self.temps = synthetic_forecast(self.cfg, start)
         self.source = "offline clear-sky curve"
+
+    def _refresh_replay(self) -> None:
+        day = self.replay_day
+        if self.source.startswith("Open-Meteo history"):
+            return                                    # the past doesn't change
+        cache = self.cache_file.with_name(f"open_meteo_{self.cfg.home.country}_{day.isoformat()}.json")
+        data = None
+        if cache.exists():
+            data = json.loads(cache.read_text())
+        elif not self.offline:
+            try:
+                data = fetch_open_meteo_history(self.cfg, day - timedelta(days=1), day + timedelta(days=2))
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                cache.write_text(json.dumps(data))
+            except Exception as e:
+                log.warning("Open-Meteo history failed (%s), using the offline curve for %s", e, day)
+        if data:
+            self.solar, self.clouds, self.temps = parse_open_meteo(data, self.cfg)
+            self.source = f"Open-Meteo history {day.isoformat()}"
+            return
+        start = datetime.combine(day - timedelta(days=1), time(0), tzinfo=self.cfg.home.tz)
+        self.solar, self.clouds, self.temps = synthetic_forecast(self.cfg, start, hours=96)
+        self.source = f"offline clear-sky curve ({day.isoformat()})"
 
     def solar_kw(self, t: datetime) -> float:
         v = self.solar.at(t)

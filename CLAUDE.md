@@ -28,7 +28,15 @@ engine/smarte/controller.py  decision every tick (priority order below) + per-de
 engine/smarte/runner.py      main loop; overrides for sun / outdoor temp / someone home (dashboard)
 engine/smarte/dashboard.*    browser dashboard on http://localhost:8000 (stdlib only)
 engine/smarte/arduino.py     serial protocol, SerialLink (real port or rfc2217:// URL), SimulatedLink
-demo/arduino/smarte_house/smarte_house.ino   Arduino sketch (UNO R4 WiFi; also compiles for classic Uno)
+engine/smarte/scenario.py    scripted days (inputs only, whitelist schema)
+engine/smarte/baseline.py    the same house without SmartE + the fair "saved" count
+engine/smarte/story.py       Director stories (SPEC §8.3): cause ► effect from consecutive decisions, 10-min debounce
+engine/smarte/today.py       Today items for the app (money + times, never kW), DE/EN; morning message
+engine/smarte/rehearse.py    `make rehearse`: the demo day headless, chapter by chapter, checks all story types
+engine/smarte/validate.py    `make validate`: 365 days per market, every promise checked each tick
+engine/smarte/clock.py       clocks; use `elapsed`/`later` for real time, never subtract local times
+demo/arduino/smarte_house/smarte_house.ino   full demo-house sketch (8 LED channels, motor, EV bar; Wokwi)
+demo/arduino/smarte_light/smarte_light.ino   the real board today: traffic light R/Y/G on pins 8/9/10, photo sensor A0
 demo/wokwi/           diagram.json, wokwi.toml, build/ (open this folder in VS Code for Wokwi)
 engine/config/germany.yaml, california.yaml, wokwi.yaml
 engine/tests/test_smarte.py  tests incl. full simulated days (energy balance, comfort kept)
@@ -48,6 +56,9 @@ Laptop → Arduino: `L <1-8> <0|1>` LED channels (1–3 rooms, 4 heat pump, 5 wa
 8 someone home), `M <0-255>` washer motor, `EV <0-4> <C|D|I>` EV bar + mode, `G <B|S|O>` grid buy/sell/off, `PING`.
 Arduino → laptop: `HELLO smarte-house 1`, `S <0-1023>` photo sensor 5×/s, `OK`/`PONG`/`ERR …`.
 Failsafe: 5 s without messages → motor off. Default pins are at the top of the sketch.
+Traffic-light board (`smarte_light`, answers `HELLO smarte-light 1` to `HELLO?`): only `T <R|Y|G|O>`, `LED <R|Y|G> <0|1>`,
+`PING`; it also sends `RAW <A0..A5>` once a second. Green = sun to spare, yellow = own power (sun/car), nothing spare,
+red = buying. The laptop picks the command set from the HELLO. Failsafe: yellow blinks. `make hwtest` uploads it and tests it.
 
 ### Run / test
 ```
@@ -57,12 +68,16 @@ make compile                                          # sketch -> demo/wokwi/bui
 python -m smarte run --demo --open                    # 1 day = 3 min, simulated Arduino, dashboard
 python -m smarte run --demo --port <port|rfc2217://localhost:4000> --open
 python -m smarte calibrate --port <port>              # photo sensor dark/bright -> config
+python -m smarte run --scenario demo/scenarios/demo-day-de.yaml --open   # the scripted demo day
+python -m smarte run --demo --replay 2026-06-20 --open                   # a real past day (Open-Meteo + aWATTar history)
+make rehearse                                         # the demo day's stories, must show 12 of 12 types
 ```
 
 ### Known status
 - Live APIs (Open-Meteo, aWATTar) checked on 2026-11-05; real responses are fixtures in `engine/tests/fixtures/`.
   Open-Meteo uses one fixed UTC offset per response, so always read `utc_offset_seconds`.
-- The sketch compiles for `arduino:avr:uno` with arduino-cli and runs in Wokwi. Not yet compiled for the UNO R4 WiFi.
+- `smarte_house` compiles for `arduino:avr:uno` and runs in Wokwi. `smarte_light` compiles for `arduino:renesas_uno:unor4wifi`
+  (core installed 2026-11-10). The user decided not to pursue the Wokwi house (M2); real hardware instead.
 - California prices in the config are illustrative.
 
 ## Scenario rule

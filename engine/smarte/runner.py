@@ -7,11 +7,14 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from .arduino import sensor_to_kw
+from .baseline import Comparison
+from .clock import elapsed
 from .config import Config, hhmm_to_time
 from .controller import Controller, Decision
 from .house import HouseState
 from .planner import Plan, Planner
 from .prices import PriceBook
+from .story import StoryEvent, StoryTeller
 from .weather import SolarForecast
 
 PRICE_OVERRIDE_HOURS = timedelta(hours=3)   # how far ahead an admin price counts
@@ -45,6 +48,10 @@ class Runner:
         self.planner = Planner(cfg, forecast, prices)
         self.controller = Controller(cfg, prices)
         self.state = HouseState.initial(cfg, clock.now())
+        self.compare = Comparison.start(cfg, clock.now())   # the same house without SmartE
+        self.teller = StoryTeller(cfg)
+        self.stories: list[StoryEvent] = []
+        self.on_story = None                           # callback(StoryEvent), e.g. the Director
         self.plan: Optional[Plan] = None
         self.last: Optional[datetime] = None
         self.last_decision: Optional[Decision] = None
@@ -57,6 +64,8 @@ class Runner:
         self.sun_override: Optional[float] = None      # 0..1 of peak, replaces the photo sensor
         self.temp_override: Optional[float] = None     # °C outside
         self.home_override: Optional[bool] = None      # someone home?
+        self.cloud_until: Optional[datetime] = None    # an injected cloud (Director key C) until this time
+        self.cloud_factor = 0.25
         self.sun_source = "starting"
         self.history: list[dict] = []
         self._replan = True
@@ -71,9 +80,13 @@ class Runner:
         if target <= now:
             target += timedelta(days=1)
         self.clock.jump_to(target)
-        self._skipped += target - now
+        self._skipped += elapsed(now, target)
         self._jumped = True
         self._replan = True
+
+    def inject_cloud(self, minutes: float = 30) -> None:
+        """A cloud passes over the house: the sun drops to a quarter for a while (a surprise, not in the forecast)."""
+        self.cloud_until = self.clock.now() + timedelta(minutes=minutes)
 
     def request_replan(self) -> None:
         self._replan = True
@@ -91,7 +104,7 @@ class Runner:
         now = self.clock.now()
         if self._jumped:
             self.last, self._jumped = None, False
-        dt_h = 0.0 if self.last is None else max(0.0, (now - self.last).total_seconds() / 3600)
+        dt_h = 0.0 if self.last is None else max(0.0, elapsed(self.last, now).total_seconds() / 3600)
         self.last = now
         self.prices.override_until = now + PRICE_OVERRIDE_HOURS
         self.refresh_data(now)
@@ -108,9 +121,15 @@ class Runner:
                                                 s.dark_raw, s.bright_raw, self.cfg.solar.peak_kw)
             if raw is not None and self.sun_mode == "sensor":
                 self.sun_source = getattr(self.link, "sensor_name", "photo sensor")
+        if self.cloud_until is not None and self.sun_override is None:
+            if now < self.cloud_until:
+                solar_kw = round(solar_kw * self.cloud_factor, 3)
+                self.sun_source += " + passing cloud"
+            else:
+                self.cloud_until = None
         t_out = self.temp_override if self.temp_override is not None else self.forecast.actual_temperature(now)
 
-        if self._replan or self.plan is None or now - self.plan.made_at >= timedelta(minutes=15):
+        if self._replan or self.plan is None or elapsed(self.plan.made_at, now) >= timedelta(minutes=15):
             self.plan = self.planner.plan(now, self.state, self.home_override)
             self._replan = False
             if self.logbook:
@@ -119,17 +138,24 @@ class Runner:
         jobs_before = {k: v.state for k, v in self.state.jobs.items()}
         car_before = self.state.car_home
         d = self.controller.tick(now, solar_kw, t_out, dt_h, self.state, self.plan, self.home_override)
+        self.compare.update(d, dt_h, self.state, self.plan, self.home_override)
         if {k: v.state for k, v in self.state.jobs.items()} != jobs_before or self.state.car_home != car_before:
             self._replan = True                       # something changed -> re-plan next tick
         for e in d.events:
             self.events.append((d.time.strftime("%H:%M"), e))
             self.print(f"   {d.time:%H:%M}  ▸ {e}")
         self.events = self.events[-30:]
+        for st in self.teller.feed(d, self.plan, self.compare.today):
+            self.stories.append(st)
+            self.print(f"   {st.t:%H:%M}  ★ {st.caption}  —  {st.detail}")
+            if self.on_story:
+                self.on_story(st)
+        self.stories = self.stories[-50:]
         self.link.apply(d.outputs)
         if self.logbook:
             self.logbook.decision(d, self.state.money)
         self.last_decision = d
-        if self._last_status is None or now - self._last_status >= self._status_every:
+        if self._last_status is None or elapsed(self._last_status, now) >= self._status_every:
             self._last_status = now
             self.history.append({"t": d.time.strftime("%H:%M"), "solar": round(d.solar_kw, 2),
                                  "load": round(d.house_kw, 2), "grid": round(d.grid_import_kw - d.grid_export_kw, 2),
@@ -155,7 +181,7 @@ class Runner:
         self.refresh_data(start, force=True)
         self.print(f"Weather: {self.forecast.source} · Prices: {self.prices.describe()}")
         try:
-            while sim_hours is None or self.clock.now() - start - self._skipped < timedelta(hours=sim_hours):
+            while sim_hours is None or elapsed(start, self.clock.now()) - self._skipped < timedelta(hours=sim_hours):
                 self.step()
                 if fast:
                     self.clock.advance(fast_step_s)
@@ -172,4 +198,11 @@ class Runner:
         return (f"\nSummary: sun {e['solar']:.1f} kWh · house used {e['house']:.1f} kWh (heat pump {e['climate']:.1f}, "
                 f"water {e['water']:.1f}, machines {e['machines']:.1f}) · bought {e['bought']:.1f} · sold {e['sold']:.1f} · "
                 f"car +{e['ev_in']:.1f}/−{e['ev_out']:.1f} kWh (driving {e['driving']:.1f}) · curtailed {e['curtailed']:.1f} · "
-                f"money {cur}{self.state.money:+.2f}")
+                f"money {cur}{self.state.money:+.2f}" + self._saved_text())
+
+    def _saved_text(self) -> str:
+        t, cur = self.compare.today, self.cfg.home.currency
+        if t is None:
+            return ""
+        return (f"\nToday without SmartE {cur}{t.baseline_cost:.2f}, with SmartE {cur}{t.smarte_cost:.2f}, "
+                f"carried into tomorrow {cur}{t.carried:+.2f} · saved {cur}{t.saved:.2f}")

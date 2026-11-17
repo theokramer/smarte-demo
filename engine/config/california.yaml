@@ -75,9 +75,9 @@ water_heater:
   draws: [{at: "06:45", kwh: 2.5}, {at: "21:00", kwh: 1.5}]
 
 appliances:
-  - {name: Washer, output: motor, motor_speed: 200, kw: 2.0, minutes: 90, ready: "07:30", done_by: "21:00", start: timer, noisy: true}
+  - {name: Washer, output: motor, motor_speed: 200, kw: 2.0, minutes: 90, ready: "07:30", days: [Mon, Wed, Sat], done_by: "21:00", start: timer, noisy: true}
   - {name: Dryer, led: 6, kw: 2.5, minutes: 75, ready: after Washer, done_by: "22:00", start: manual, noisy: true}
-  - {name: Dishwasher, led: 7, kw: 1.8, minutes: 120, ready: "19:30", done_by: "+1 17:00", start: smart, noisy: false}
+  - {name: Dishwasher, led: 7, kw: 1.8, minutes: 120, ready: "19:30", days: daily, done_by: "+1 17:00", start: smart, noisy: false}
 
 ev:
   capacity_kwh: 60

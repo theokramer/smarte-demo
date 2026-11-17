@@ -25,8 +25,33 @@ from .controller import Outputs
 log = logging.getLogger(__name__)
 
 
-def encode(prev: Outputs | None, new: Outputs, force: bool = False) -> list[str]:
-    """Only send what changed (or everything when force=True)."""
+LIGHT_NAMES = {"G": "green — we use our own energy and sell what's left", "R": "red — we buy from the grid",
+               "O": "off"}
+
+
+def find_arduino() -> str | None:
+    """The first Arduino-looking USB serial port, or None."""
+    from serial.tools import list_ports
+    ports = list(list_ports.comports())
+    for p in ports:
+        if p.vid == 0x2341 or "arduino" in (p.description or "").lower() or "arduino" in (p.manufacturer or "").lower():
+            return p.device
+    for p in ports:
+        if "usbmodem" in p.device or "usbserial" in p.device or "ttyACM" in p.device:
+            return p.device
+    return None
+
+
+def encode(prev: Outputs | None, new: Outputs, force: bool = False, profile: str = "house") -> list[str]:
+    """Only send what changed (or everything when force=True). profile: "house" (full demo house) or "light"
+    (the three-LED traffic light board, demo/arduino/smarte_light)."""
+    if profile == "light":                       # red/green light + the washer (servo)
+        lines = []
+        if force or prev is None or prev.light != new.light:
+            lines.append(f"T {new.light}")
+        if force or prev is None or prev.motor != new.motor:
+            lines.append(f"M {new.motor}")
+        return lines
     lines = []
     for led, on in sorted(new.leds.items()):
         if force or prev is None or prev.leds.get(led) != on:
@@ -72,12 +97,18 @@ class SerialLink:
             self.ser = serial.Serial(port, baud, timeout=0.1)
             time.sleep(2.0)  # a real board resets when the port opens
         self.raw: float | None = None
+        self.raw_pins: list[int] = []   # all analog pins (the light board sends them once a second)
         self.hello: str | None = None
+        self.profile = "house"
         self._prev: Outputs | None = None
         self._last_full = 0.0
         self._stop = False
         self._lock = threading.Lock()
         threading.Thread(target=self._reader, daemon=True).start()
+        self._send(["HELLO?"])            # the R4 doesn't reset when the port opens, so ask who's there
+        end = time.monotonic() + 3.0
+        while self.hello is None and time.monotonic() < end:
+            time.sleep(0.05)
 
     def _reader(self) -> None:
         buf = b""
@@ -85,6 +116,8 @@ class SerialLink:
             try:
                 buf += self.ser.read(256)
             except Exception as e:  # cable pulled …
+                if self._stop:
+                    return            # we closed the port ourselves
                 log.error("serial read failed: %s", e)
                 time.sleep(0.5)
                 continue
@@ -98,8 +131,14 @@ class SerialLink:
                 self.raw = float(line[2:])
             except ValueError:
                 pass
+        elif line.startswith("RAW "):
+            try:
+                self.raw_pins = [int(x) for x in line[4:].split()]
+            except ValueError:
+                pass
         elif line.startswith("HELLO"):
             self.hello = line
+            self.profile = "light" if "smarte-light" in line else "house"
             self._prev = None  # board restarted -> resend everything
         elif line.startswith("ERR"):
             log.warning("Arduino: %s", line)
@@ -114,7 +153,7 @@ class SerialLink:
 
     def apply(self, out: Outputs) -> None:
         force = time.monotonic() - self._last_full > 10
-        lines = encode(self._prev, out, force=force)
+        lines = encode(self._prev, out, force=force, profile=self.profile)
         if force:
             self._last_full = time.monotonic()
         self._send(lines + ["PING"])
@@ -122,7 +161,7 @@ class SerialLink:
 
     def close(self) -> None:
         self._stop = True
-        self._send(["M 0", "G O"])
+        self._send(["T O", "M 0"] if self.profile == "light" else ["M 0", "G O"])
         self.ser.close()
 
 

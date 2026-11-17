@@ -2,8 +2,19 @@
 from __future__ import annotations
 
 import time as _time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+
+
+def elapsed(a: datetime, b: datetime) -> timedelta:
+    """Real time from a to b. Python subtracts two times of one time zone by wall clock, which is
+    an hour off across a clock change, so always go through UTC."""
+    return b.astimezone(timezone.utc) - a.astimezone(timezone.utc)
+
+
+def later(t: datetime, delta: timedelta) -> datetime:
+    """t plus real time, in t's own time zone."""
+    return (t.astimezone(timezone.utc) + delta).astimezone(t.tzinfo)
 
 
 class RealClock:
@@ -32,11 +43,10 @@ class DemoClock:
         self._manual_offset = timedelta(0)
 
     def now(self) -> datetime:
-        base = self.start_sim + self._manual_offset
-        if self.manual:
-            return base
-        elapsed = _time.monotonic() - self._real_start
-        return base + timedelta(seconds=elapsed * self.speed)
+        offset = self._manual_offset
+        if not self.manual:
+            offset += timedelta(seconds=(_time.monotonic() - self._real_start) * self.speed)
+        return later(self.start_sim, offset)
 
     def advance(self, sim_seconds: float) -> None:
         self._manual_offset += timedelta(seconds=sim_seconds)
@@ -48,4 +58,4 @@ class DemoClock:
         self.speed = speed
 
     def jump_to(self, target: datetime) -> None:
-        self._manual_offset += target - self.now()
+        self._manual_offset += elapsed(self.now(), target)

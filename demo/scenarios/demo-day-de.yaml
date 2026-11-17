@@ -1,7 +1,7 @@
 # A Saturday in Potsdam. Inputs only: the world is scripted, the house decides for itself (docs/SPEC.md §8.4).
 date: 2026-06-20
 market: DE
-seconds_per_day: 360
+seconds_per_day: 90         # 1 day = 1.5 min (--day-seconds changes it)
 start: "05:30"
 sun:
   curve: clear_sky
@@ -14,7 +14,7 @@ prices:
   negative_hours: ["12:00-15:00"]
   export: eeg_fixed
 routine:
-  weekend: {wake: "07:00", sleep: "23:00"}
+  weekend: {wake: "07:00", leave: "13:00", back: "16:00", car: home, sleep: "23:00"}   # out on foot, the car stays
 start_state: {ev_soc: 0.45, tank_c: 48, t_in: 20.5}
 chapters:
   - {at: "05:30", title: "Night — the family is asleep"}
@@ -23,4 +23,7 @@ chapters:
   - {at: "11:00", title: "A cloud passes"}
   - {at: "11:30", title: "The sun is back"}
   - {at: "12:00", title: "The exchange price goes negative"}
+  - {at: "13:00", title: "The family goes out"}
+  - {at: "16:00", title: "The family comes home"}
+  - {at: "18:30", title: "Dinner, and power gets expensive"}
   - {at: "22:00", title: "The day ends"}

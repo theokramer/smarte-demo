@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartE Director</title>
+<style>
+:root {
+  --bg: #F5F5EF; --card: #FFFFFF; --ink: #20251F; --muted: #747970; --line: #E2E5DB;
+  --green: #527346; --greenL: #DDE9D2; --sun: #E6BA4B; --sunL: #F9F0CD; --terra: #A56C59; --terraL: #EEDDD5;
+  --cold: #6E9BC9; --car: #6E9BC9; --heat: #D9775B; --price: #A56C59;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 16px/1.35 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+       display: grid; grid-template-rows: auto 1fr auto auto; overflow: hidden; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* top bar */
+header { display: flex; align-items: center; gap: 18px; padding: 12px 22px; background: var(--card); border-bottom: 1px solid var(--line); }
+#clock { font-size: 26px; font-weight: 600; min-width: 120px; }
+#bar { flex: 1; position: relative; height: 34px; cursor: pointer; }
+#bar .track { position: absolute; left: 0; right: 0; top: 15px; height: 4px; background: var(--line); border-radius: 2px; }
+#bar .fill { position: absolute; left: 0; top: 15px; height: 4px; background: var(--ink); border-radius: 2px; }
+#bar .dot { position: absolute; top: 9px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: var(--ink); }
+#bar .tick { position: absolute; top: 8px; width: 2px; height: 18px; background: var(--muted); opacity: .5; }
+#bar .tick:hover::after { content: attr(data-title); position: absolute; top: 22px; left: -60px; width: 160px; font-size: 12px;
+  color: var(--muted); text-align: center; }
+#weather { color: var(--muted); min-width: 110px; }
+.btns button { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 10px; padding: 6px 10px;
+  font: inherit; font-size: 14px; cursor: pointer; }
+.btns button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+#saved { text-align: right; min-width: 170px; }
+#saved .k { font-size: 12px; color: var(--muted); }
+#saved .v { font-size: 26px; font-weight: 600; color: var(--green); }
+
+/* main */
+main { display: grid; grid-template-columns: 280px 1fr 300px; gap: 16px; padding: 16px 22px; min-height: 0; }
+.col h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.chip { display: flex; align-items: center; gap: 10px; background: var(--card); border: 2px solid transparent; border-radius: 16px;
+  padding: 12px 14px; margin-bottom: 10px; transition: border-color .3s, box-shadow .3s; }
+.chip .ic { font-size: 22px; width: 28px; text-align: center; }
+.chip .lbl { flex: 1; }
+.chip .lbl small { display: block; color: var(--muted); font-size: 12px; }
+.chip .val { font-weight: 600; text-align: right; }
+.chip.glow { border-color: var(--glow); box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow) 25%, transparent); }
+#house { background: var(--card); border-radius: 24px; display: flex; align-items: center; justify-content: center; min-height: 0; position: relative; }
+#house svg { width: 100%; height: 100%; max-height: 52vh; }
+#links { position: fixed; inset: 0; pointer-events: none; }
+
+/* caption */
+#caption { margin: 0 22px; background: var(--card); border-radius: 20px; padding: 14px 24px; border-left: 10px solid var(--glow, var(--line));
+  min-height: 112px; transition: border-color .3s; }
+#cap { font-size: 44px; font-weight: 700; letter-spacing: .01em; line-height: 1.1; }
+#cap .arrow { color: var(--muted); font-weight: 400; margin: 0 .3em; }
+#detail { color: var(--muted); font-size: 18px; margin-top: 6px; }
+
+/* bottom */
+footer { display: grid; grid-template-columns: 1fr 420px; gap: 16px; padding: 14px 22px 16px; }
+.panel { background: var(--card); border-radius: 18px; padding: 10px 14px; }
+.panel h3 { margin: 0 0 4px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+#chart { width: 100%; height: 110px; display: block; }
+#log { list-style: none; margin: 0; padding: 0; height: 112px; overflow: auto; font-size: 14px; }
+#log li { padding: 3px 0; border-bottom: 1px solid var(--line); }
+#log li b { font-variant-numeric: tabular-nums; margin-right: 8px; }
+#status { position: fixed; right: 22px; bottom: 4px; font-size: 12px; color: var(--muted); }
+#keys { position: fixed; left: 22px; bottom: 4px; font-size: 12px; color: var(--muted); }
+
+/* start screen + baseline overlay */
+.overlay { position: fixed; inset: 0; background: rgba(245,245,239,.94); display: none; align-items: center; justify-content: center; z-index: 5; }
+.overlay.show { display: flex; }
+.overlay .box { background: var(--card); border-radius: 28px; padding: 36px 42px; max-width: 720px; text-align: center; }
+.overlay h1 { margin: 0 0 6px; font-size: 34px; }
+.overlay p { color: var(--muted); }
+.days { display: flex; gap: 16px; margin-top: 18px; }
+.days button { flex: 1; border: 2px solid var(--line); background: var(--bg); border-radius: 20px; padding: 18px; cursor: pointer; font: inherit; text-align: left; }
+.days button:hover { border-color: var(--ink); }
+.days b { display: block; font-size: 20px; }
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 16px; }
+.compare div { background: var(--bg); border-radius: 18px; padding: 16px; }
+.compare .big { font-size: 34px; font-weight: 700; }
+
+/* house animation */
+.flow { fill: none; stroke-linecap: round; stroke-dasharray: 2 12; animation: run 1s linear infinite; opacity: 0; transition: opacity .4s; }
+@keyframes run { to { stroke-dashoffset: -28; } }
+.pulse { animation: pulse 1s ease-in-out 3; transform-box: fill-box; transform-origin: center; }
+@keyframes pulse { 50% { transform: scale(1.08); filter: drop-shadow(0 0 10px var(--glow)); } }
+#drum.spin { animation: spin 1.2s linear infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<header>
+  <div id="clock" class="num">–</div>
+  <div id="bar"><div class="track"></div><div class="fill" id="fill"></div><div class="dot" id="dot"></div></div>
+  <div id="weather">–</div>
+  <div class="btns" id="speedBtns">
+    <button id="play" title="Space">⏯</button>
+    <button data-speed="0.5">×½</button><button data-speed="1">×1</button><button data-speed="2">×2</button><button data-speed="4">×4</button>
+  </div>
+  <div class="btns"><button id="prevCh" title="←">◀︎</button><button id="nextCh" title="→">▶︎</button><button id="menu">Days</button></div>
+  <div id="saved"><div class="k">Saved today</div><div class="v num" id="savedV">–</div></div>
+</header>
+
+<main>
+  <div class="col" id="causes">
+    <h3>Causes</h3>
+    <div class="chip" id="c-sun"><span class="ic">☀️</span><span class="lbl">Sun<small id="sunSrc">–</small></span><span class="val num" id="v-sun">–</span></div>
+    <div class="chip" id="c-price"><span class="ic">€</span><span class="lbl">Price<small id="sellTxt">–</small></span><span class="val num" id="v-price">–</span></div>
+    <div class="chip" id="c-home"><span class="ic">🏠</span><span class="lbl">Who's home<small id="awake">–</small></span><span class="val" id="v-home">–</span></div>
+    <div class="chip" id="c-out"><span class="ic">🌡️</span><span class="lbl">Outside<small>inside <span id="tin" class="num">–</span></small></span><span class="val num" id="v-out">–</span></div>
+    <div class="chip" id="c-time"><span class="ic">⏰</span><span class="lbl">Time<small id="chapterTxt">–</small></span><span class="val" id="v-time">–</span></div>
+  </div>
+
+  <div id="house">
+    <svg viewBox="0 0 800 460" id="svg">
+      <defs>
+        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" id="sky1" stop-color="#cfe3f2"/><stop offset="1" id="sky2" stop-color="#f5f5ef"/></linearGradient>
+      </defs>
+      <rect x="0" y="0" width="800" height="460" rx="24" fill="url(#sky)"/>
+      <g id="h-sun"><circle id="sunDisc" cx="120" cy="80" r="34" fill="#E6BA4B"/><circle id="cloudPuff" cx="150" cy="85" r="0" fill="#c9cdd2"/></g>
+      <!-- grid pole -->
+      <g id="h-grid"><rect x="712" y="150" width="8" height="250" fill="#8b8f86"/><rect x="690" y="160" width="52" height="6" fill="#8b8f86"/>
+        <text x="716" y="420" text-anchor="middle" font-size="14" fill="#747970">grid</text></g>
+      <!-- house body -->
+      <polygon points="190,190 400,70 610,190" fill="#A56C59"/>
+      <g id="panels"><polygon points="255,170 400,88 470,128 325,210" fill="#2f4a6b" opacity=".9"/></g>
+      <rect x="215" y="190" width="370" height="210" fill="#fff" stroke="#E2E5DB" stroke-width="3"/>
+      <g id="h-rooms">
+        <rect id="room1" x="235" y="210" width="100" height="70" rx="6" fill="#e9ecef"/><text x="285" y="296" text-anchor="middle" font-size="12" fill="#747970">living</text>
+        <rect id="room2" x="350" y="210" width="100" height="70" rx="6" fill="#e9ecef"/><text x="400" y="296" text-anchor="middle" font-size="12" fill="#747970">kitchen</text>
+        <rect id="room3" x="465" y="210" width="100" height="70" rx="6" fill="#e9ecef"/><text x="515" y="296" text-anchor="middle" font-size="12" fill="#747970">office</text>
+      </g>
+      <g id="h-washer"><rect x="240" y="315" width="64" height="70" rx="8" fill="#f1f2ee" stroke="#cfd3c9"/>
+        <g id="drum"><circle cx="272" cy="352" r="20" fill="#dfe7ef" stroke="#9aa5ad" stroke-width="3"/><rect x="270" y="334" width="4" height="12" fill="#9aa5ad"/></g>
+        <text x="272" y="400" text-anchor="middle" font-size="12" fill="#747970">washer</text></g>
+      <g id="h-dryer"><rect x="315" y="315" width="64" height="70" rx="8" fill="#f1f2ee" stroke="#cfd3c9"/>
+        <circle id="dryerDot" cx="347" cy="352" r="18" fill="#e9ecef"/><text x="347" y="400" text-anchor="middle" font-size="12" fill="#747970">dryer</text></g>
+      <g id="h-dishwasher"><rect x="390" y="315" width="64" height="70" rx="8" fill="#f1f2ee" stroke="#cfd3c9"/>
+        <rect id="dishDot" x="400" y="335" width="44" height="34" rx="4" fill="#e9ecef"/><text x="422" y="400" text-anchor="middle" font-size="12" fill="#747970">dishes</text></g>
+      <g id="h-tank"><rect x="475" y="300" width="42" height="90" rx="18" fill="#f1f2ee" stroke="#cfd3c9"/>
+        <rect id="tankFill" x="479" y="304" width="34" height="82" rx="15" fill="#6E9BC9"/>
+        <text x="496" y="404" text-anchor="middle" font-size="12" fill="#747970" id="tankTxt">water</text></g>
+      <g id="h-heat_pump"><rect x="530" y="330" width="48" height="56" rx="6" fill="#f1f2ee" stroke="#cfd3c9"/>
+        <circle id="hpFan" cx="554" cy="358" r="16" fill="#e9ecef"/><text x="554" y="404" text-anchor="middle" font-size="12" fill="#747970">heat pump</text></g>
+      <!-- garage + car -->
+      <g id="h-car"><rect x="40" y="290" width="140" height="110" fill="#fff" stroke="#E2E5DB" stroke-width="3"/>
+        <rect id="carBody" x="58" y="345" width="104" height="34" rx="12" fill="#6E9BC9"/>
+        <circle cx="80" cy="382" r="9" fill="#20251F"/><circle cx="140" cy="382" r="9" fill="#20251F"/>
+        <rect x="72" y="318" width="76" height="18" rx="4" fill="#E2E5DB"/><rect id="evFill" x="74" y="320" width="0" height="14" rx="3" fill="#527346"/>
+        <text x="110" y="420" text-anchor="middle" font-size="12" fill="#747970" id="carTxt">car</text></g>
+      <!-- flows: sun -> house / car / grid, grid -> house, car -> house -->
+      <path id="f-sun-house" class="flow" d="M150,105 C230,120 300,140 380,210" stroke="#E6BA4B" stroke-width="7"/>
+      <path id="f-sun-car" class="flow" d="M110,115 C100,190 105,260 110,320" stroke="#E6BA4B" stroke-width="7"/>
+      <path id="f-sun-grid" class="flow" d="M470,130 C580,110 660,130 716,160" stroke="#527346" stroke-width="7"/>
+      <path id="f-grid-house" class="flow" d="M712,250 C660,250 620,250 585,250" stroke="#A56C59" stroke-width="7"/>
+      <path id="f-car-house" class="flow" d="M180,350 C200,350 210,350 238,350" stroke="#6E9BC9" stroke-width="7"/>
+      <path id="f-grid-car" class="flow" d="M712,400 C500,440 300,440 160,400" stroke="#A56C59" stroke-width="5"/>
+    </svg>
+  </div>
+
+  <div class="col" id="effects">
+    <h3>Effects</h3>
+    <div class="chip" id="e-car"><span class="ic">🚗</span><span class="lbl">Car<small id="carSoc">–</small></span><span class="val" id="v-car">–</span></div>
+    <div class="chip" id="e-washer"><span class="ic">🧺</span><span class="lbl">Washer<small id="washerTxt">–</small></span><span class="val" id="v-washer">–</span></div>
+    <div class="chip" id="e-dryer"><span class="ic">🌀</span><span class="lbl">Dryer<small id="dryerTxt">–</small></span><span class="val" id="v-dryer">–</span></div>
+    <div class="chip" id="e-heat_pump"><span class="ic">🔥</span><span class="lbl">Heat pump<small id="hpTxt">–</small></span><span class="val" id="v-hp">–</span></div>
+    <div class="chip" id="e-tank"><span class="ic">💧</span><span class="lbl">Water<small id="waterTxt">–</small></span><span class="val num" id="v-water">–</span></div>
+    <div class="chip" id="e-grid"><span class="ic">⚡</span><span class="lbl">Grid<small id="gridTxt">–</small></span><span class="val" id="v-grid">–</span></div>
+  </div>
+</main>
+
+<section id="caption"><div id="cap">Pick a day to start</div><div id="detail">Press <b>D</b> or click “Days”.</div></section>
+
+<footer>
+  <div class="panel"><h3>Energy today</h3><canvas id="chart" width="1200" height="220"></canvas></div>
+  <div class="panel"><h3>Stories</h3><ul id="log"></ul></div>
+</footer>
+<div id="keys">Space play/pause · ←/→ chapters · 1–4 speed · C cloud · S sun · H home · A everyone leaves · T heatwave · R reset · B without SmartE · D days</div>
+<div id="status">connecting …</div>
+
+<div class="overlay" id="start"><div class="box">
+  <h1>SmartE · Maple House</h1>
+  <p>Pick a day. The world is scripted, the house decides for itself.</p>
+  <div class="days" id="days"></div>
+</div></div>
+
+<div class="overlay" id="baseline"><div class="box">
+  <h1>Without SmartE vs. with SmartE</h1>
+  <p>The same house, the same sun, the same people, today so far.</p>
+  <div class="compare">
+    <div><div>Without SmartE</div><div class="big num" id="bWithout">–</div><small>costs today</small></div>
+    <div><div>With SmartE</div><div class="big num" id="bWith">–</div><small>costs today</small></div>
+  </div>
+  <p style="margin-top:18px">Saved, counting what is carried into tomorrow: <b id="bSaved" class="num">–</b></p>
+  <p><small>Press B to close</small></p>
+</div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const COLORS = { sun: "#E6BA4B", price: "#A56C59", home: "#527346", time: "#747970", money: "#527346", car: "#6E9BC9",
+                 heat: "#D9775B", water: "#6E9BC9" };
+const DAY_START = 5.5 * 60, DAY_END = 24 * 60;
+let F = null, scenarios = [], chapters = [], series = [], queue = [], showing = null, shownAt = 0;
+
+const minutes = hhmm => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
+const pct = m => Math.max(0, Math.min(100, (m - DAY_START) / (DAY_END - DAY_START) * 100));
+const money = (v, cur) => (v < 0 ? "−" : "") + cur + Math.abs(v).toFixed(2);
+
+async function control(action, value) {
+  const r = await fetch("/v1/demo/control", { method: "POST", headers: { "Content-Type": "application/json" },
+                                             body: JSON.stringify({ action, value }) });
+  if (!r.ok) console.log("control", action, await r.text());
+}
+
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}/v1/demo/stream?client=director`);
+  ws.onopen = () => $("status").textContent = "live";
+  ws.onclose = () => { $("status").textContent = "reconnecting …"; setTimeout(connect, 1000); };
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.type === "hello") {
+      series = []; $("log").innerHTML = ""; (m.stories || []).forEach(s => logStory(s)); onFrame(m.frame);
+      const last = (m.stories || []).slice(-1)[0];
+      if (last) showStory(last);                       // joining mid-day: the latest story right away
+    }
+    if (m.type === "frame") onFrame(m.frame);
+    if (m.type === "story") { logStory(m.story); queue.push(m.story); }
+  };
+}
+
+function onFrame(f) {
+  if (!f) return;
+  if (f.scenarios) scenarios = f.scenarios;
+  const idle = !f.t;
+  $("start").classList.toggle("show", idle && !$("start").dataset.closed);
+  if (idle) { $("status").textContent = `live · board: ${f.board} · no day running`; return; }
+  if (F && (F.scenario !== f.scenario || f.t < F.t)) {     // a new day: start the caption and chart over
+    series = []; $("log").innerHTML = ""; queue = []; showing = null;
+  }
+  F = f; chapters = f.chapters || [];
+  if (!showing) {                                       // no story yet: say what the house does, in its own words
+    $("cap").textContent = f.chapter ? f.chapter.title : f.clock;
+    $("detail").textContent = f.reason || "";
+  }
+  const cur = f.currency;
+  const now = f.t.slice(11, 16), m = minutes(now);
+  $("clock").textContent = f.clock;
+  $("fill").style.width = pct(m) + "%"; $("dot").style.left = pct(m) + "%";
+  drawTicks();
+  $("weather").textContent = (f.cloud ? "☁️ cloud passing" : f.sun_kw > 0.6 * f.sun_peak_kw ? "☀️ sunny" :
+                              f.sun_kw > 0.1 ? "⛅ some sun" : f.phase === "night" ? "🌙 night" : "☁️ grey") ;
+  document.querySelectorAll("[data-speed]").forEach(b => b.classList.toggle("on", Number(b.dataset.speed) === f.speed));
+  $("play").textContent = f.state === "playing" ? "⏸" : "▶︎";
+  $("savedV").textContent = money(f.money.saved_today, cur);
+
+  // causes
+  $("v-sun").textContent = f.sun_kw.toFixed(1) + " kW"; $("sunSrc").textContent = f.sun_source;
+  $("v-price").textContent = f.prices.buy_text; $("sellTxt").textContent = `buy · sell ${f.prices.sell_text}`;
+  $("v-home").textContent = f.people.home ? "yes" : "nobody";
+  $("awake").textContent = f.people.home ? (f.people.awake ? "awake" : "asleep") : "out";
+  $("v-out").textContent = f.t_out.toFixed(0) + " °C"; $("tin").textContent = f.t_in.toFixed(1) + " °C";
+  $("v-time").textContent = f.phase; $("chapterTxt").textContent = f.chapter ? f.chapter.title : "–";
+
+  // effects
+  const mach = Object.fromEntries(f.machines.map(x => [x.name, x]));
+  if (f.car) { $("v-car").textContent = f.car.mode; $("carSoc").textContent = Math.round(f.car.soc * 100) + "%" + (f.car.home ? "" : " · away"); }
+  for (const [n, id] of [["Washer", "washer"], ["Dryer", "dryer"]]) {
+    const x = mach[n]; if (!x) continue;
+    $("v-" + id).textContent = x.running ? "running" : x.state === "done" ? "done" : x.state === "waiting" ? "waiting" : "–";
+    $(id + "Txt").textContent = x.status;
+  }
+  $("v-hp").textContent = (f.devices["Heat pump"] || "").startsWith("off") || (f.devices["Heat pump"] || "").startsWith("resting") ? "off" : "on";
+  $("hpTxt").textContent = f.devices["Heat pump"] || "–";
+  $("v-water").textContent = f.tank_c + " °C"; $("waterTxt").textContent = f.devices["Water heater"] || "–";
+  $("v-grid").textContent = f.grid === "B" ? "buying" : f.grid === "S" ? "selling" : "–";
+  $("gridTxt").textContent = `${f.flows.from_grid.toFixed(1)} kW in · ${f.flows.to_grid.toFixed(1)} kW out`;
+
+  drawHouse(f, mach);
+  series.push({ m, sun: f.sun_kw, house: f.flows.to_house, car: f.flows.to_car, grid: f.flows.to_grid, buy: f.flows.from_grid });
+  if (series.length > 2000) series.shift();
+  drawChart();
+  const b = f.board || "";
+  $("status").textContent = `live · Arduino: ${b}` + (f.light ? ` · light ${f.light === "G" ? "green" : f.light === "R" ? "red" : "off"}` : "");
+  $("bWithout").textContent = money(-f.money.baseline_today, cur); $("bWith").textContent = money(-f.money.today, cur);
+  $("bSaved").textContent = money(f.money.saved_today, cur);
+}
+
+function drawTicks() {
+  const bar = $("bar");
+  if (bar.dataset.n == chapters.length && bar.dataset.s === (F && F.scenario)) return;
+  bar.querySelectorAll(".tick").forEach(t => t.remove());
+  for (const c of chapters) {
+    const t = document.createElement("div"); t.className = "tick"; t.style.left = pct(minutes(c.at)) + "%";
+    t.dataset.title = `${c.at} ${c.title}`; t.onclick = e => { e.stopPropagation(); control("jump_to", c.at); };
+    bar.appendChild(t);
+  }
+  bar.dataset.n = chapters.length; bar.dataset.s = F && F.scenario;
+}
+
+function setFlow(id, kw) {
+  const el = $(id); const on = kw > 0.05;
+  el.style.opacity = on ? 1 : 0;
+  el.style.strokeWidth = on ? Math.min(14, 3 + kw * 2) : 0;
+  el.style.animationDuration = on ? Math.max(0.25, 1.6 - kw * 0.2) + "s" : "1s";
+}
+
+function drawHouse(f, mach) {
+  const night = f.phase === "night";
+  $("sky1").setAttribute("stop-color", night ? "#26324a" : f.phase === "evening" ? "#f0c9a6" : f.phase === "morning" ? "#f6e3c4" : "#cfe3f2");
+  $("sky2").setAttribute("stop-color", night ? "#4b5670" : "#f5f5ef");
+  const x = 60 + f.sun_position * 680, y = 150 - Math.sin(f.sun_position * Math.PI) * 110;
+  $("sunDisc").setAttribute("cx", x); $("sunDisc").setAttribute("cy", y);
+  $("sunDisc").setAttribute("fill", night ? "#e9ecef" : "#E6BA4B");
+  $("sunDisc").setAttribute("opacity", 0.35 + 0.65 * Math.min(1, f.sun_kw / Math.max(1, f.sun_peak_kw * 0.6)));
+  $("cloudPuff").setAttribute("cx", x + 26); $("cloudPuff").setAttribute("cy", y + 8);
+  $("cloudPuff").setAttribute("r", f.cloud || (f.sun_kw < 0.25 * f.sun_peak_kw && !night && f.sun_position > 0.15 && f.sun_position < 0.85) ? 38 : 0);
+  for (const i of [1, 2, 3]) $("room" + i).setAttribute("fill", f.leds[String(i)] ? "#F9F0CD" : "#e9ecef");
+  $("drum").classList.toggle("spin", f.motor > 0);
+  $("dryerDot").setAttribute("fill", mach.Dryer && mach.Dryer.running ? "#D9775B" : "#e9ecef");
+  $("dishDot").setAttribute("fill", mach.Dishwasher && mach.Dishwasher.running ? "#6E9BC9" : "#e9ecef");
+  const tank = Math.max(0, Math.min(1, (f.tank_c - 30) / 35));
+  $("tankFill").setAttribute("height", 82 * tank); $("tankFill").setAttribute("y", 304 + 82 * (1 - tank));
+  $("tankFill").setAttribute("fill", f.tank_c >= 55 ? "#D9775B" : "#6E9BC9"); $("tankTxt").textContent = f.tank_c + " °C";
+  $("hpFan").setAttribute("fill", f.leds["4"] ? "#D9775B" : "#e9ecef");
+  if (f.car) {
+    $("evFill").setAttribute("width", 72 * f.car.soc);
+    $("carBody").setAttribute("opacity", f.car.home ? 1 : 0.15);
+    $("carTxt").textContent = `car ${Math.round(f.car.soc * 100)}%`;
+  }
+  setFlow("f-sun-house", f.flows.to_house); setFlow("f-sun-car", f.flows.to_car); setFlow("f-sun-grid", f.flows.to_grid);
+  setFlow("f-grid-house", Math.max(0, f.flows.from_grid - f.flows.grid_to_car)); setFlow("f-car-house", f.flows.from_car);
+  setFlow("f-grid-car", f.flows.grid_to_car);
+}
+
+function drawChart() {
+  const c = $("chart"), g = c.getContext("2d"); const W = c.width, H = c.height;
+  g.clearRect(0, 0, W, H);
+  if (series.length < 2) return;
+  const X = m => (m - DAY_START) / (DAY_END - DAY_START) * W;
+  const max = Math.max(6, ...series.map(s => Math.max(s.sun, s.buy + s.house)));
+  const Y = v => H - 8 - v / max * (H - 16);
+  const layer = (fn, color) => { g.beginPath(); g.moveTo(X(series[0].m), Y(0));
+    for (const s of series) g.lineTo(X(s.m), Y(fn(s))); g.lineTo(X(series[series.length - 1].m), Y(0)); g.closePath(); g.fillStyle = color; g.fill(); };
+  layer(s => s.house + s.car + s.grid, "#DDE9D2");       // sun sold
+  layer(s => s.house + s.car, "#c9dbef");                 // sun into the car
+  layer(s => s.house, "#F9F0CD");                         // sun used in the house
+  g.beginPath(); for (const [i, s] of series.entries()) { const y = Y(s.buy); i ? g.lineTo(X(s.m), y) : g.moveTo(X(s.m), y); }
+  g.strokeStyle = "#A56C59"; g.lineWidth = 3; g.stroke();
+  g.fillStyle = "#747970"; g.font = "20px sans-serif";
+  g.fillText("sun in the house", 10, 24); g.fillStyle = "#6E9BC9"; g.fillText("into the car", 190, 24);
+  g.fillStyle = "#527346"; g.fillText("sold", 330, 24); g.fillStyle = "#A56C59"; g.fillText("bought", 400, 24);
+}
+
+function logStory(s) {
+  const li = document.createElement("li");
+  li.innerHTML = `<b>${s.t.slice(11, 16)}</b>${s.caption}`;
+  $("log").prepend(li);
+}
+
+// the caption: one story at a time, each held at least 4 s
+const HL = { sun: ["c-sun", "h-sun"], price: ["c-price"], home: ["c-home", "h-rooms"], time: ["c-time"], car: ["e-car", "h-car"],
+  ev_bar: ["e-car"], washer: ["e-washer", "h-washer"], dryer: ["e-dryer", "h-dryer"], dishwasher: ["h-dishwasher"],
+  heat_pump: ["e-heat_pump", "h-heat_pump"], tank: ["e-tank", "h-tank"], grid: ["e-grid", "h-grid"], rooms: ["h-rooms"],
+  money: ["saved"] };
+function showStory(s) {
+  showing = s; shownAt = performance.now();
+  const color = COLORS[s.cause.kind] || "#747970";
+  document.documentElement.style.setProperty("--glow", color);
+  $("caption").style.setProperty("--glow", color);
+  const [cause, effect] = s.caption.split(" ► ");
+  $("cap").innerHTML = effect ? `${cause}<span class="arrow">──►</span>${effect}` : cause;
+  $("detail").textContent = s.detail;
+  document.querySelectorAll(".glow").forEach(e => e.classList.remove("glow"));
+  document.querySelectorAll(".pulse").forEach(e => e.classList.remove("pulse"));
+  for (const h of s.highlight) for (const id of HL[h] || []) {
+    const el = $(id); if (!el) continue;
+    if (el.classList.contains("chip")) { el.classList.add("glow"); el.style.setProperty("--glow", color); }
+    else { el.classList.remove("pulse"); void el.getBBox; el.classList.add("pulse"); el.style.setProperty("--glow", color); }
+  }
+}
+setInterval(() => {
+  if (queue.length && (!showing || performance.now() - shownAt > 4000)) showStory(queue.shift());
+}, 200);
+
+// start screen
+async function loadDays() {
+  const r = await fetch("/v1/demo/state"); const s = await r.json();
+  $("days").innerHTML = s.scenarios.map(d => `<button data-day="${d.id}"><b>${d.title}</b>${d.subtitle}</button>`).join("");
+  $("days").querySelectorAll("button").forEach(b => b.onclick = () => { $("start").classList.remove("show"); $("start").dataset.closed = 1;
+    queue = []; showing = null; control("start", b.dataset.day); });
+}
+$("menu").onclick = () => { delete $("start").dataset.closed; $("start").classList.add("show"); };
+$("start").onclick = e => { if (e.target.id === "start" && F && F.t) { $("start").classList.remove("show"); $("start").dataset.closed = 1; } };
+$("play").onclick = () => control(F && F.state === "playing" ? "pause" : "play");
+$("prevCh").onclick = () => control("prev_chapter"); $("nextCh").onclick = () => control("next_chapter");
+document.querySelectorAll("[data-speed]").forEach(b => b.onclick = () => control("speed", Number(b.dataset.speed)));
+$("bar").onclick = e => {
+  const r = $("bar").getBoundingClientRect(); const m = DAY_START + (e.clientX - r.left) / r.width * (DAY_END - DAY_START);
+  const h = Math.floor(m / 60), mm = Math.floor(m % 60); control("jump_to", `${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`);
+};
+document.addEventListener("keydown", e => {
+  const k = e.key.toLowerCase();
+  if (e.key === " ") { e.preventDefault(); control(F && F.state === "playing" ? "pause" : "play"); }
+  else if (e.key === "ArrowLeft") control("prev_chapter");
+  else if (e.key === "ArrowRight") control("next_chapter");
+  else if ("1234".includes(k) && k) control("speed", [0.5, 1, 2, 4][Number(k) - 1]);
+  else if (k === "c") control("inject", "cloud");
+  else if (k === "s") control("inject", "sun");
+  else if (k === "h") control("inject", "someone_home");
+  else if (k === "a") control("inject", "someone_leaves");
+  else if (k === "t") control("inject", "heatwave");
+  else if (k === "r") { queue = []; showing = null; control("reset"); }
+  else if (k === "b") $("baseline").classList.toggle("show");
+  else if (k === "d") $("menu").click();
+});
+loadDays(); connect();
+</script>
+</body>
+</html>

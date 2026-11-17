@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
+from .clock import elapsed
 from .config import Appliance, Config, in_any
 from .weather import sun_elevation_deg
 
@@ -245,7 +246,7 @@ def update_jobs(cfg: Config, state: HouseState, now: datetime) -> list[str]:
     events = []
     for a in cfg.appliances:
         j = state.jobs.get(a.name)
-        if j and j.state == "running" and now >= j.end:
+        if j and j.state == "running" and elapsed(j.end, now) >= timedelta(0):
             j.state = "done"
             events.append(f"{a.name} finished")
     for a in cfg.appliances:
@@ -258,7 +259,7 @@ def update_jobs(cfg: Config, state: HouseState, now: datetime) -> list[str]:
                 events.append(f"{a.name} is ready (after the {a.after.lower()})")
         else:
             ready = a.ready.on(now.date(), now.tzinfo)
-            if now >= ready and (j is None or (j.cycle != now.date() and j.state == "done")):
+            if a.runs_on(now) and now >= ready and (j is None or (j.cycle != now.date() and j.state == "done")):
                 state.jobs[a.name] = Job(a.name, now.date(), ready, a.done_by.on(now.date(), now.tzinfo))
                 events.append(f"{a.name} loaded")
     return events
@@ -278,6 +279,27 @@ def car_events(cfg: Config, state: HouseState, now: datetime) -> list[str]:
         state.energy["driving"] += used
         return [f"car is back ({used:.0f} kWh used driving)"]
     return ["car left"]
+
+
+TANK_MARGIN_K = 0.5   # left above the minimum after a shower
+TANK_PLAN_MARGIN_K = 1.0  # the plan aims a little higher, so normal losses don't trigger the last call
+
+
+def next_draw(cfg: Config, now: datetime) -> tuple[Optional[datetime], float]:
+    """The next shower: when, and how many kWh."""
+    when, amount = None, 0.0
+    for at, kwh in cfg.water.draws:
+        d = now.replace(hour=at.hour, minute=at.minute, second=0, microsecond=0)
+        d = d if d > now else d + timedelta(days=1)
+        if when is None or d < when:
+            when, amount = d, kwh
+    return when, amount
+
+
+def ready_temp(cfg: Config, draw_kwh: float) -> float:
+    """Warm enough that this shower doesn't take the tank below its minimum."""
+    w = cfg.water
+    return max(w.normal_c, w.min_c + TANK_MARGIN_K + draw_kwh / w.tank_kwh_per_k)
 
 
 def water_draws(cfg: Config, state: HouseState, now: datetime, p: People) -> list[str]:

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "smarte-backend"
+version = "0.3.0"
+description = "SmartE backend: homes, plans, live state, demo control (FastAPI)"
+requires-python = ">=3.9"
+dependencies = ["smarte", "fastapi>=0.115", "uvicorn>=0.30", "websockets>=12", "sqlalchemy>=2.0", "pydantic>=2.9"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "httpx>=0.27"]
+
+[tool.setuptools]
+packages = ["smarte_backend"]
+
+[tool.setuptools.package-data]
+smarte_backend = ["static/*"]
+
+[tool.pytest.ini_options]
+filterwarnings = ["ignore::DeprecationWarning:fastapi.testclient", "ignore:Using `httpx`"]

@@ -27,7 +27,9 @@ class ScenarioError(ValueError):
 _DAY = {"wake": None, "sleep": None, "leave": None, "back": None, "car": None}
 SCHEMA = {
     "date": None, "market": None, "base_config": None, "seconds_per_day": None, "start": None,
-    "sun": {"curve": None, "peak_kw": None, "clouds": [{"at": None, "minutes": None, "factor": None}]},
+    # a cloud is a surprise unless `forecast: true` (the weather service saw it coming)
+    "sun": {"curve": None, "peak_kw": None,
+            "clouds": [{"at": None, "minutes": None, "factor": None, "forecast": None}]},
     "temperature": {"min": None, "max": None},
     "prices": {"import": None, "negative_hours": None, "export": None},
     "routine": {"weekdays": _DAY, "weekend": _DAY},
@@ -94,7 +96,8 @@ class Scenario:
     cfg: Config
     start: datetime
     seconds_per_day: float = 360
-    clouds: list[tuple[datetime, datetime, float]] = field(default_factory=list)
+    clouds: list[tuple[datetime, datetime, float]] = field(default_factory=list)            # surprises
+    forecast_clouds: list[tuple[datetime, datetime, float]] = field(default_factory=list)   # in the forecast too
     chapters: list[tuple[str, str]] = field(default_factory=list)
 
     def forecast(self) -> "ScenarioForecast":
@@ -105,7 +108,7 @@ class Scenario:
 
 
 class ScenarioForecast(SolarForecast):
-    """The forecast knows the clear sky, not the clouds: a cloud is a surprise, like in real life."""
+    """The forecast knows the clear sky and the clouds marked `forecast: true`; other clouds are a surprise."""
 
     def __init__(self, sc: Scenario):
         super().__init__(sc.cfg, offline=True)
@@ -125,6 +128,13 @@ class ScenarioForecast(SolarForecast):
             steps.append(Step(s, s + timedelta(minutes=15), mid + amp * math.cos(2 * math.pi * (hour - 15) / 24)))
         self.temps = StepSeries(steps)
         self.source = "scenario"
+
+    def solar_kw(self, t: datetime) -> float:
+        kw = super().solar_kw(t)
+        for start, end, factor in self.sc.forecast_clouds:
+            if start <= t < end:
+                kw *= factor
+        return kw
 
     def actual_solar_kw(self, t: datetime) -> float:
         kw = self.solar_kw(t)
@@ -199,7 +209,9 @@ def load_scenario(path, base_dir: Optional[Path] = None) -> Scenario:
     tz = cfg.home.tz
     day = datetime.strptime(str(raw["date"]), "%Y-%m-%d").date()
     at = lambda hhmm: datetime.combine(day, hhmm_to_time(hhmm), tzinfo=tz)
-    clouds = [(at(c["at"]), at(c["at"]) + timedelta(minutes=c["minutes"]), c["factor"])
-              for c in raw.get("sun", {}).get("clouds", [])]
-    return Scenario(raw, cfg, at(raw.get("start", "05:30")), float(raw.get("seconds_per_day", 360)), clouds,
-                    [(c["at"], c["title"]) for c in raw.get("chapters", [])])
+    span = lambda c: (at(c["at"]), at(c["at"]) + timedelta(minutes=c["minutes"]), c["factor"])
+    cl = raw.get("sun", {}).get("clouds", [])
+    return Scenario(raw, cfg, at(raw.get("start", "05:30")), float(raw.get("seconds_per_day", 360)),
+                    clouds=[span(c) for c in cl if not c.get("forecast")],
+                    forecast_clouds=[span(c) for c in cl if c.get("forecast")],
+                    chapters=[(c["at"], c["title"]) for c in raw.get("chapters", [])])

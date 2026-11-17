@@ -1,0 +1,60 @@
+name: SmartE
+options:
+  bundleIdPrefix: app.smarte
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.3"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+targets:
+  SmartE:
+    type: application
+    platform: iOS
+    sources:
+      - path: SmartE
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.smarte.demo
+        PRODUCT_NAME: SmartE
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: SmartE
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UIUserInterfaceStyle: Light
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "SmartE talks to the demo house on your network."
+        TARGETED_DEVICE_FAMILY: "1"
+        ENABLE_PREVIEWS: YES
+    info:
+      path: SmartE/Resources/Info.plist
+      properties:
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        CFBundleURLTypes:
+          - CFBundleURLName: app.smarte.demo
+            CFBundleURLSchemes: [smarte]
+        CFBundleDevelopmentRegion: de
+        CFBundleLocalizations: [de, en]
+  SmartETests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: SmartETests
+    dependencies:
+      - target: SmartE
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.smarte.demo.tests
+schemes:
+  SmartE:
+    build:
+      targets:
+        SmartE: all
+        SmartETests: [test]
+    test:
+      targets: [SmartETests]

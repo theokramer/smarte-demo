@@ -25,6 +25,9 @@ More scenarios (run inside the folder after the first start, `source .venv/bin/a
 |---|---|
 | Freezing January workday | `python -m smarte run --demo --date 2026-01-14 --open` |
 | Sunny June Saturday (prices go negative at noon) | `python -m smarte run --demo --date 2026-06-20 --open` |
+| **The scripted demo day** (cloud at 11, outing 13–16, stories) | `python -m smarte run --scenario demo/scenarios/demo-day-de.yaml --open` |
+| The demo day's story as text, instantly | `make rehearse` |
+| A real past day (its real weather and exchange prices) | `python -m smarte run --demo --replay 2026-06-20 --open` |
 | California instead of Germany | add `--config engine/config/california.yaml` |
 | Start the demo at a nice time | add `--start 16:00` |
 | Whole day instantly, text only | `python -m smarte run --fast --date 2026-11-03 --no-dashboard` |
@@ -144,6 +147,9 @@ engine/smarte/weather.py   Open-Meteo + offline curves   engine/smarte/prices.py
 engine/smarte/planner.py   36 h plan                     engine/smarte/controller.py  decision every tick
 engine/smarte/runner.py    main loop                     engine/smarte/dashboard.*    browser dashboard
 engine/smarte/arduino.py   serial protocol + simulator   engine/smarte/admin.html     admin panel (/admin)
+engine/smarte/scenario.py  scripted days (inputs only)   engine/smarte/baseline.py    the house without SmartE
+engine/smarte/story.py     cause ► effect stories        engine/smarte/today.py       Today items for the app
+engine/smarte/rehearse.py  `make rehearse`               engine/smarte/validate.py    `make validate` (365 days)
 engine/config/             Germany, California, Wokwi    engine/tests/                tests
 demo/arduino/              Arduino sketch                demo/wokwi/                  Wokwi circuit + config
 docs/SPEC.md               full specification            docs/DECISIONS.md            decisions and deviations

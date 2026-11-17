@@ -15,15 +15,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Optional
 
+from .clock import later
 from .config import Config
-from .house import (HouseState, backup_needed, can_start, car_events, comfort_band, fixed_loads, hvac_step,
-                    next_departure, people, season, update_jobs, water_draws, cop)
-from .planner import Plan
+from .house import (TANK_PLAN_MARGIN_K, HouseState, backup_needed, can_start, car_events, comfort_band, fixed_loads, hvac_step,
+                    next_departure, next_draw, people, ready_temp, season, update_jobs, water_draws, cop)
+from .planner import Plan, floor_slot
 from .prices import PriceBook
 
 EPS = 0.05  # kW
 TANK_RESTART_K = 1.0  # a full tank takes spare sun again only after cooling this much (no flicker at the top)
-TANK_MARGIN_K = 0.5   # left above the minimum after a shower
 LAST_CALL_H = 0.5     # the car starts its must-charge this long before it would be too late
 
 
@@ -35,6 +35,7 @@ class Outputs:
     ev_level: int = 0
     ev_mode: str = "I"          # C charging, D powering the house, I idle
     grid: str = "O"             # B buying, S selling, O nothing
+    light: str = "O"            # G: we use our own energy (and sell what's left) · R: we buy from the grid
 
 
 @dataclass
@@ -63,6 +64,9 @@ class Decision:
     events: list[str]
     reason: str
     outputs: Outputs
+    # why each device does what it does, as a short code (the Director's stories read these, not the texts)
+    codes: dict[str, str] = field(default_factory=dict)
+    started: dict[str, bool] = field(default_factory=dict)   # machine -> started on sunshine?
 
     @property
     def house_kw(self) -> float:        # everything the house uses (without the car)
@@ -80,6 +84,8 @@ class Controller:
         p = people(cfg, now, override_home)
         events = car_events(cfg, state, now) + update_jobs(cfg, state, now) + water_draws(cfg, state, now, p)
         devices: dict[str, str] = {}
+        codes: dict[str, str] = {}
+        started: dict[str, bool] = {}
         why: list[str] = []
         dt = max(dt_h, 1e-9)
 
@@ -107,8 +113,9 @@ class Controller:
                 elif ok and must:
                     start = True
                 if start:
-                    j.state, j.start, j.end = "running", now, now + timedelta(minutes=a.minutes)
-                    events.append(f"{a.name} started" + (" on sunshine" if rest - machines_kw >= 0.5 * a.kw else ""))
+                    j.state, j.start, j.end = "running", now, later(now, timedelta(minutes=a.minutes))
+                    started[a.name] = rest - machines_kw >= 0.5 * a.kw
+                    events.append(f"{a.name} started" + (" on sunshine" if started[a.name] else ""))
                 elif a.name not in devices:
                     devices[a.name] = (f"waiting — {blocked}" if not ok else
                                        (f"planned {jp.start:%H:%M}" if jp.start.date() == now.date()
@@ -144,6 +151,7 @@ class Controller:
             if T < band.lo:
                 hvac_mode = "heat"
                 climate_kw = c.max_kw if band.label == "getting ready for you" else max(0.5, hold(band.lo + 0.3, "heat"))
+                codes["climate"] = "ready_for_you" if band.label == "getting ready for you" else "below_band"
                 devices["Heat pump"] = (f"warming up the house for you ({T:.1f} °C)" if band.label == "getting ready for you"
                                          else f"heating — keeping at least {band.lo:.1f} °C ({band.label})")
                 if band.label in ("comfort", "getting ready for you"):
@@ -154,6 +162,7 @@ class Controller:
             elif T > band.hi:
                 hvac_mode = "cool"
                 climate_kw = c.max_kw if band.label == "getting ready for you" else max(0.5, hold(band.hi - 0.3, "cool"))
+                codes["climate"] = "ready_for_you" if band.label == "getting ready for you" else "above_band"
                 devices["Heat pump"] = (f"cooling the house down for you ({T:.1f} °C)" if band.label == "getting ready for you"
                                          else f"cooling — keeping at most {band.hi:.1f} °C ({band.label})")
             elif s == "heat":
@@ -161,14 +170,18 @@ class Controller:
                 if rest > 0.3 and T < c.store_heat_up_to and (p.home or arriving):
                     climate_kw = min(c.max_kw, rest)
                     devices["Heat pump"] = f"storing spare sun as warmth ({T:.1f} → {c.store_heat_up_to:.1f} °C)"
+                    codes["climate"] = "store_sun"
                 elif buy >= plan.expensive_price:
                     devices["Heat pump"] = f"resting through an expensive hour ({T:.1f} °C is fine)"
+                    codes["climate"] = "rest_expensive"
                 elif band.label in ("comfort", "getting ready for you") and peak_soon and T < c.heat_to + 1:
                     climate_kw = hold(c.heat_to + 1, "heat")
                     devices["Heat pump"] = f"warming up to {c.heat_to + 1:.0f} °C before the expensive hours"
+                    codes["climate"] = "before_peak"
                 elif band.label in ("comfort", "getting ready for you") and T < c.heat_to:
                     climate_kw = hold(c.heat_to, "heat")
                     devices["Heat pump"] = f"keeping {c.heat_to:.0f} °C" + ("" if p.active else " for when you're up/back")
+                    codes["climate"] = "keep"
                 else:
                     devices["Heat pump"] = f"off — {T:.1f} °C is fine ({band.label})"
             elif s == "cool":
@@ -176,18 +189,24 @@ class Controller:
                 if rest > 0.3 and T > c.store_cold_down_to and (p.home or arriving):
                     climate_kw = min(c.max_kw, rest)
                     devices["Heat pump"] = f"pre-cooling with spare sun ({T:.1f} → {c.store_cold_down_to:.1f} °C)"
+                    codes["climate"] = "store_sun"
                 elif buy >= plan.expensive_price:
                     devices["Heat pump"] = f"resting through an expensive hour ({T:.1f} °C is fine)"
+                    codes["climate"] = "rest_expensive"
                 elif band.label in ("comfort", "getting ready for you") and peak_soon and T > c.cool_to - 1:
                     climate_kw = hold(c.cool_to - 1, "cool")
                     devices["Heat pump"] = f"cooling down to {c.cool_to - 1:.0f} °C before the expensive hours"
+                    codes["climate"] = "before_peak"
                 elif band.label in ("comfort", "getting ready for you") and T > c.cool_to:
                     climate_kw = hold(c.cool_to, "cool")
                     devices["Heat pump"] = f"keeping {c.cool_to:.0f} °C"
+                    codes["climate"] = "keep"
                 else:
                     devices["Heat pump"] = f"off — {T:.1f} °C is fine ({band.label})"
             else:
                 devices["Heat pump"] = f"off — mild weather, {T:.1f} °C inside"
+            codes.setdefault("climate", "off")
+            codes["climate_mode"] = hvac_mode
             if c.led:
                 leds[c.led] = climate_kw > EPS
         rest -= climate_kw
@@ -197,32 +216,34 @@ class Controller:
         if cfg.water:
             w, Tw = cfg.water, state.tank_c
             storing = False
-            next_draw, draw_kwh = None, 0.0
-            for at, kwh in w.draws:
-                d = now.replace(hour=at.hour, minute=at.minute, second=0, microsecond=0)
-                d = d if d > now else d + timedelta(days=1)
-                if next_draw is None or d < next_draw:
-                    next_draw, draw_kwh = d, kwh
-            # warm enough that the shower doesn't take the tank below its minimum
-            ready_c = max(w.normal_c, w.min_c + TANK_MARGIN_K + draw_kwh / w.tank_kwh_per_k)
+            shower, draw_kwh = next_draw(cfg, now)
+            ready_c = ready_temp(cfg, draw_kwh)
             heat_up_h = max(0.0, ready_c - Tw) * w.tank_kwh_per_k / w.kw
-            last_call = next_draw is not None and (next_draw - now) <= timedelta(hours=heat_up_h + 0.25)
+            last_call = shower is not None and (shower - now) <= timedelta(hours=heat_up_h + 0.25)
             if Tw < w.min_c:
                 water_kw = w.kw
                 devices["Water heater"] = f"heating — {Tw:.0f} °C is below the minimum {w.min_c:.0f} °C"
+                codes["water"] = "below_min"
             elif rest > 0.3 and Tw < w.max_c and (state.water_storing or Tw <= w.max_c - TANK_RESTART_K):
                 water_kw = min(w.kw, rest)
                 storing = True
                 devices["Water heater"] = f"storing spare sun as hot water ({Tw:.0f} → {w.max_c:.0f} °C)"
-            elif next_draw and Tw < ready_c and (last_call or (next_draw - now <= timedelta(hours=3)
-                                                               and buy < plan.expensive_price)):
+                codes["water"] = "store_sun"
+            elif shower and Tw < ready_c and last_call:
                 water_kw = w.kw
-                devices["Water heater"] = f"heating for {next_draw:%H:%M} ({Tw:.0f} °C)"
+                devices["Water heater"] = f"heating for {shower:%H:%M}, it has to be ready ({Tw:.0f} °C)"
+                codes["water"] = "shower_last_call"
+            elif shower and Tw < ready_c + TANK_PLAN_MARGIN_K and floor_slot(now) in plan.water_slots:
+                water_kw = w.kw
+                devices["Water heater"] = f"heating for {shower:%H:%M} in a cheap hour ({Tw:.0f} °C)"
+                codes["water"] = "shower_cheap"
             elif Tw < w.normal_c and buy <= plan.cheap_price:
                 water_kw = w.kw
                 devices["Water heater"] = f"heating in a cheap hour ({Tw:.0f} °C)"
+                codes["water"] = "cheap"
             else:
                 devices["Water heater"] = f"off — {Tw:.0f} °C in the tank"
+                codes["water"] = "off"
             state.water_storing = storing
             if w.led:
                 leds[w.led] = water_kw > EPS
@@ -272,6 +293,9 @@ class Controller:
                     why.append(f"car needs {ev.needed_soc_at_departure:.0%} for the next trip → +{extra:.1f} kW from the grid "
                                f"at {cur}{buy:.3f}" if buy > 0 else f"negative price → car +{extra:.1f} kW from the grid")
         if ev:
+            codes["car"] = ("away" if not state.car_home else "discharge" if discharge > EPS else
+                            ("grid" if buy > 0 else "grid_free") if charge > max(rest, 0.0) + EPS else
+                            "sun" if charge > EPS else "full" if room_kwh <= 0.01 else "idle")
             devices["Car"] = ("away" if not state.car_home else
                               f"charging {charge:.1f} kW" if charge > EPS else
                               f"powering the house {discharge:.1f} kW" if discharge > EPS else "plugged in, idle") \
@@ -295,14 +319,15 @@ class Controller:
 
         if cfg.home_led:
             leds[cfg.home_led] = p.home
+        light = "R" if imp > EPS else "G"
         out = Outputs(leds=leds, motor=motor, ev_level=self._ev_level(state),
                       ev_mode="C" if charge > EPS else "D" if discharge > EPS else "I",
-                      grid="B" if imp > EPS else "S" if exp > EPS else "O")
+                      grid="B" if imp > EPS else "S" if exp > EPS else "O", light=light)
         if not why:
             why.append("everything covered by the sun")
         return Decision(now, solar_kw, fixed_kw, machines_kw, climate_kw, water_kw, charge, discharge, imp, exp, curtail,
                         buy, sell, state.ev_soc(cfg), t_out, state.indoor_c, state.tank_c, p.home, p.awake,
-                        state.car_home, devices, events, "; ".join(why), out)
+                        state.car_home, devices, events, "; ".join(why), out, codes, started)
 
     def _ev_level(self, state: HouseState) -> int:
         if not self.cfg.ev:

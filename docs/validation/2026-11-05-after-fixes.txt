@@ -1,5 +1,10 @@
 Maple House (Potsdam): 365 days from 2026-01-01, 105120 decisions
-  sun 4586 kWh · bought 11181 · sold 276 · curtailed 620 · driving 2088 · backup heater 141 · net electricity €3331
+  sun 5206 kWh · bought 10150 · sold 1124 · curtailed 0 · driving 2088 · backup heater 140 · net electricity €3013
+  uses: house 12025 kWh (heat pump 5019, water 1900, machines 2270) · car 2313
+  hot water from the grid: 1079 kWh, of which in expensive hours 9 kWh (5 h on 50 days)
+  without SmartE: bought 12641 kWh, sold 3422 kWh, net €3994
+  saved: €970 fair count (€981 before the carry-over adjustment), 25 days with a negative result
+  by month: 1:€72 2:€59 3:€76 4:€89 5:€107 6:€101 7:€89 8:€102 9:€92 10:€74 11:€55 12:€56
 
   OK   comfort whenever someone is home and awake: 0 day(s)
   OK   hot water never below minimum: 0 day(s)
@@ -7,11 +12,16 @@ Maple House (Potsdam): 365 days from 2026-01-01, 105120 decisions
   OK   machines finish by their deadline: 0 day(s)
   OK   no noisy machine in quiet hours: 0 day(s)
   OK   no manual start with nobody home: 0 day(s)
-  OK   no export at negative prices: 0 day(s)
+  OK   no export when it costs money: 0 day(s)
   OK   exact energy balance: 0 day(s)
 
 Maple House (Berkeley): 365 days from 2026-01-01, 105120 decisions
-  sun 8189 kWh · bought 7526 · sold 2698 · curtailed 0 · driving 2088 · backup heater 0 · net electricity $3078
+  sun 8189 kWh · bought 6732 · sold 3160 · curtailed 0 · driving 2088 · backup heater 0 · net electricity $2708
+  uses: house 9538 kWh (heat pump 2543, water 1897, machines 2266) · car 2552
+  hot water from the grid: 827 kWh, of which in expensive hours 3 kWh (2 h on 17 days)
+  without SmartE: bought 10093 kWh, sold 6428 kWh, net $4414
+  saved: $1694 fair count ($1706 before the carry-over adjustment), 0 days with a negative result
+  by month: 1:$113 2:$118 3:$140 4:$171 5:$157 6:$146 7:$154 8:$171 9:$149 10:$156 11:$115 12:$101
 
   OK   comfort whenever someone is home and awake: 0 day(s)
   OK   hot water never below minimum: 0 day(s)
@@ -19,7 +29,7 @@ Maple House (Berkeley): 365 days from 2026-01-01, 105120 decisions
   OK   machines finish by their deadline: 0 day(s)
   OK   no noisy machine in quiet hours: 0 day(s)
   OK   no manual start with nobody home: 0 day(s)
-  OK   no export at negative prices: 0 day(s)
+  OK   no export when it costs money: 0 day(s)
   OK   exact energy balance: 0 day(s)
 
 All promises kept.

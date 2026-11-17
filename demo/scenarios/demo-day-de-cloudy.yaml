@@ -1,0 +1,27 @@
+# A harder Saturday in Potsdam: grey until early afternoon, one short sunny gap in the morning.
+# Inputs only: the world is scripted, the house decides for itself (docs/SPEC.md §8.4).
+date: 2026-06-27
+market: DE
+seconds_per_day: 90         # 1 day = 1.5 min (--day-seconds changes it)
+start: "05:30"
+sun:
+  curve: clear_sky
+  peak_kw: 6.0
+  clouds:                   # the weather service sees this cloud cover coming (forecast: true)
+    - {at: "05:00", minutes: 270, factor: 0.12, forecast: true}    # 05:00-09:30 grey
+    - {at: "10:00", minutes: 210, factor: 0.12, forecast: true}    # 10:00-13:30 grey again
+temperature: {min: 12, max: 21}
+prices:
+  import: dynamic_typical_summer
+  export: eeg_fixed
+routine:
+  weekend: {wake: "07:00", sleep: "23:00"}
+start_state: {ev_soc: 0.45, tank_c: 48, t_in: 20.5}
+chapters:
+  - {at: "05:30", title: "Night — the family is asleep"}
+  - {at: "07:00", title: "A grey morning"}
+  - {at: "09:30", title: "The sun peeks out for half an hour"}
+  - {at: "10:00", title: "Clouds again"}
+  - {at: "13:30", title: "The sky clears"}
+  - {at: "18:30", title: "Dinner, and power gets expensive"}
+  - {at: "22:00", title: "The day ends"}

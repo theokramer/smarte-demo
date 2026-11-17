@@ -101,23 +101,23 @@ def test_dryer_needs_someone_home_and_respects_quiet_hours():
 
 
 def test_dryer_job_appears_after_washer_finishes():
-    st = HouseState.initial(DE, de(2026, 11, 3, 7))
-    update_jobs(DE, st, de(2026, 11, 3, 8))
+    st = HouseState.initial(DE, de(2026, 11, 4, 7))
+    update_jobs(DE, st, de(2026, 11, 4, 8))
     w = st.jobs["Washer"]
-    w.state, w.start, w.end = "running", de(2026, 11, 3, 9), de(2026, 11, 3, 10, 30)
-    update_jobs(DE, st, de(2026, 11, 3, 10, 31))
+    w.state, w.start, w.end = "running", de(2026, 11, 4, 9), de(2026, 11, 4, 10, 30)
+    update_jobs(DE, st, de(2026, 11, 4, 10, 31))
     assert st.jobs["Washer"].state == "done" and st.jobs["Dryer"].state == "waiting"
 
 
 def test_planner_puts_dryer_after_people_are_back_on_a_workday():
     fc, pb = SolarForecast(DE, offline=True), PriceBook(DE, offline=True)
-    now = de(2026, 6, 23, 8)
+    now = de(2026, 6, 24, 8)
     fc.refresh(now); pb.refresh(now)
     st = HouseState.initial(DE, now)
     update_jobs(DE, st, now)
     plan = Planner(DE, fc, pb).plan(now, st)
     assert 9 <= plan.jobs["Washer"].start.hour <= 15          # timer: runs in the sun while everyone is out
-    assert plan.jobs["Dryer"].start >= de(2026, 6, 23, 17, 30)  # manual: only when someone is back
+    assert plan.jobs["Dryer"].start >= de(2026, 6, 24, 17, 30)  # manual: only when someone is back
 
 
 # ---------- car ----------
@@ -266,7 +266,7 @@ def test_sensor_mapping():
 
 # ---------- whole simulated days ----------
 
-@pytest.mark.parametrize("cfg_name,date", [("germany", "2026-11-03"), ("germany", "2026-06-20"),
+@pytest.mark.parametrize("cfg_name,date", [("germany", "2026-11-04"), ("germany", "2026-06-20"),
                                           ("germany", "2026-01-14"), ("california", "2026-08-12")])
 def test_full_day(cfg_name, date):
     cfg = load_config(ROOT / f"config/{cfg_name}.yaml")

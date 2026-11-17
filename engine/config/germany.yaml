@@ -32,6 +32,7 @@ prices:
     eeg_rate: 0.0778        # new systems ≤10 kWp, Feb–Jul 2026 (0.0770 from Aug 2026)
     spot_fee_per_kwh: 0.004
     zero_when_spot_negative: true   # Solarspitzengesetz
+    grid_friendly_curtailment: false  # true: also throttle at a negative exchange price when feeding in is allowed
 
 # The household's routine (from onboarding: "Are you home during the day?")
 routine:
@@ -92,6 +93,7 @@ appliances:
     kw: 2.0
     minutes: 90
     ready: "07:30"          # loaded in the morning
+    days: [Mon, Wed, Sat]   # which days it runs (`daily` or a list); the dryer follows the washer
     done_by: "21:00"
     start: timer            # smart = app starts it | timer = delay timer set before leaving | manual = someone must be home
     noisy: true
@@ -108,6 +110,7 @@ appliances:
     kw: 1.8
     minutes: 120
     ready: "19:30"          # loaded after dinner
+    days: daily
     done_by: "+1 17:00"     # clean by tomorrow afternoon
     start: smart
     noisy: false

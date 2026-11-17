@@ -14,13 +14,15 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from .config import Config
-from .house import (HouseState, Job, People, can_start, car_home, comfort_band, fixed_loads, hvac_need_kw,
-                    is_awake, is_home, next_back, next_departure, season)
+from .clock import elapsed
+from .house import (TANK_PLAN_MARGIN_K, HouseState, Job, People, can_start, car_home, comfort_band, fixed_loads, hvac_need_kw,
+                    is_awake, is_home, next_back, next_departure, next_draw, ready_temp, season)
 from .prices import PriceBook
 from .weather import SolarForecast
 
 SLOT = timedelta(minutes=15)
 SLOT_H = 0.25
+SUN_MARGIN_KW = 0.3     # spare sun below this doesn't reach the tank
 
 
 @dataclass
@@ -52,6 +54,13 @@ class JobPlan:
     latest_start: datetime
     sunny: bool                         # planned for sunshine (True) or for a cheap/forced time (False)
     cost: float
+    usual_start: Optional[datetime] = None   # when a home without SmartE would start it (as soon as it's loaded)
+    usual_cost: Optional[float] = None
+
+    @property
+    def saves(self) -> float:
+        """Money saved vs. running it at its usual time (0 if unknown)."""
+        return 0.0 if self.usual_cost is None else max(0.0, self.usual_cost - self.cost)
 
 
 @dataclass
@@ -65,6 +74,7 @@ class Plan:
     keep_value: float = 0.0
     discharge_threshold: float = math.inf
     grid_charge_threshold: float = -math.inf
+    water_slots: set = field(default_factory=set)    # slots where the tank heats from the grid
     notes: list[str] = field(default_factory=list)
 
 
@@ -115,6 +125,7 @@ class Planner:
         self._plan_jobs(now, state, plan)
         if self.cfg.ev:
             self._plan_ev(now, state, plan)
+        self._plan_water(now, state, plan)
         self._climate_notes(now, plan)
         return plan
 
@@ -140,20 +151,22 @@ class Planner:
                     done_by = max(a.done_by.on(dep_cycle, now.tzinfo), ready + timedelta(minutes=a.minutes))
                 else:
                     ready = a.ready.on(now.date(), now.tzinfo)
-                    if ready <= now or (j and j.cycle == now.date()):
+                    if not a.runs_on(now) or ready < now or (j and j.cycle == now.date()):
                         continue                         # today's load is done; tomorrow is beyond our story
                     done_by = a.done_by.on(now.date(), now.tzinfo)
                 j = Job(a.name, now.date(), ready, done_by)
             jp = self._best_start(now, a, j, plan)
             if jp is None:
                 continue
+            jp.usual_start, jp.usual_cost = self._usual(now, a, j, plan)
             plan.jobs[a.name] = jp
             end = jp.start + timedelta(minutes=a.minutes)
             planned_end[a.name] = end
             self._add_load(plan, jp.start, end, a.kw)
             why = "sunny" if jp.sunny else "cheapest power" if jp.start < jp.latest_start else "last possible start"
             extra = " — needs someone home to start it" if a.start == "manual" else ""
-            plan.notes.append(f"{a.name}: {_hm(jp.start, now)} ({why}, ≈{cur}{jp.cost:.2f}){extra}")
+            saves = f", saves ≈{cur}{jp.saves:.2f} vs {_hm(jp.usual_start, now)}" if jp.saves >= 0.01 else ""
+            plan.notes.append(f"{a.name}: {_hm(jp.start, now)} ({why}, ≈{cur}{jp.cost:.2f}{saves}){extra}")
 
     def _best_start(self, now: datetime, a, j: Job, plan: Plan) -> Optional[JobPlan]:
         slots, n_run = plan.slots, math.ceil(a.minutes / 15)
@@ -168,11 +181,7 @@ class Planner:
             ok, _ = can_start(self.cfg, a, start, p)
             if not ok:
                 continue
-            cost, sun = 0.0, 0.0
-            for r in slots[i:i + n_run]:
-                from_sun = min(a.kw, max(0.0, r.net_kw))
-                sun += from_sun
-                cost += ((a.kw - from_sun) * r.buy + from_sun * r.sell) * SLOT_H
+            cost, sun = self._run_cost(a, slots[i:i + n_run])
             if best is None or cost < best.cost - 1e-6:
                 best = JobPlan(start, latest, sun / n_run >= 0.5 * a.kw, cost)
         if best is None:          # nothing allowed before the deadline -> first allowed time after it
@@ -182,11 +191,57 @@ class Planner:
         return best
 
     @staticmethod
+    def _run_cost(a, run: list[Slot]) -> tuple[float, float]:
+        """(money, sun kW summed over slots) for running `a` in these slots: sun used is worth its selling price."""
+        cost, sun = 0.0, 0.0
+        for r in run:
+            from_sun = min(a.kw, max(0.0, r.net_kw))
+            sun += from_sun
+            cost += ((a.kw - from_sun) * r.buy + from_sun * r.sell) * SLOT_H
+        return cost, sun
+
+    def _usual(self, now: datetime, a, j: Job, plan: Plan) -> tuple[Optional[datetime], Optional[float]]:
+        """Start and cost as soon as it's loaded and allowed — what the house without SmartE does."""
+        slots, n_run, earliest = plan.slots, math.ceil(a.minutes / 15), max(now, j.ready_at)
+        for i, s in enumerate(slots):
+            if s.start + SLOT <= earliest or i + n_run > len(slots):
+                continue
+            start = max(s.start, earliest)
+            if can_start(self.cfg, a, start, People(s.home, s.awake, None))[0]:
+                return start, self._run_cost(a, slots[i:i + n_run])[0]
+        return None, None
+
+    @staticmethod
     def _add_load(plan: Plan, start: datetime, end: datetime, kw: float) -> None:
         for s in plan.slots:
             overlap = (min(end, s.start + SLOT) - max(start, s.start)).total_seconds()
             if overlap > 0:
                 s.machines_kw += kw * overlap / SLOT.total_seconds()
+
+    # ----- hot water -----
+    def _plan_water(self, now: datetime, state: HouseState, plan: Plan) -> None:
+        """Be ready for the next shower: count on the spare sun first, buy the rest in the cheapest hours."""
+        w = self.cfg.water
+        if not w or not w.draws:
+            return
+        shower, kwh = next_draw(self.cfg, now)
+        hours = elapsed(now, shower).total_seconds() / 3600
+        at_shower = state.tank_c - w.loss_kw * hours / w.tank_kwh_per_k
+        need = (ready_temp(self.cfg, kwh) + TANK_PLAN_MARGIN_K - at_shower) * w.tank_kwh_per_k
+        slots = [s for s in plan.slots if s.start < shower]
+        need -= sum(min(w.kw, max(0.0, s.net_kw - SUN_MARGIN_KW)) * SLOT_H for s in slots)
+        if need <= 0:
+            return
+        # never plan an expensive hour: if the tank really needs one, the controller's last call takes care of it
+        options = (s for s in slots if s.net_kw <= SUN_MARGIN_KW and s.buy < plan.expensive_price)
+        for s in sorted(options, key=lambda s: (s.buy, s.start)):
+            if need <= 0:
+                break
+            plan.water_slots.add(s.start)
+            need -= w.kw * SLOT_H
+        if plan.water_slots:
+            first = min(plan.water_slots)
+            plan.notes.append(f"Hot water: ready for the {shower:%H:%M} shower, heating from {_hm(first, now)} in the cheapest hours.")
 
     # ----- heat pump notes -----
     def _climate_notes(self, now: datetime, plan: Plan) -> None:

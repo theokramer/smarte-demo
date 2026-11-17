@@ -174,6 +174,10 @@ class Appliance:
     noisy: bool
     led: Optional[int] = None
     motor_speed: int = 0              # > 0 means this appliance is the Arduino motor
+    days: frozenset = frozenset(range(7))   # weekdays it is loaded on (0 = Monday); `after` machines follow
+
+    def runs_on(self, t: datetime) -> bool:
+        return t.weekday() in self.days
 
 
 @dataclass
@@ -217,6 +221,19 @@ def _day(d: dict) -> DayRoutine:
                       hhmm_to_time(d["leave"]) if d.get("leave") else None,
                       hhmm_to_time(d["back"]) if d.get("back") else None,
                       d.get("car") == "home")
+
+
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def parse_days(value) -> frozenset:
+    """`daily` or a list like [Mon, Wed, Sat]."""
+    if value is None or value == "daily":
+        return frozenset(range(7))
+    try:
+        return frozenset(WEEKDAYS.index(str(d).strip().lower()[:3]) for d in value)
+    except ValueError:
+        raise ValueError(f"unknown day in {value}: use Mon, Tue, Wed, Thu, Fri, Sat, Sun or `daily`")
 
 
 def _merge(base: dict, over: dict) -> dict:
@@ -274,7 +291,8 @@ def load_config(path: str | Path, overrides: Optional[dict] = None) -> Config:
             name=a["name"], kw=float(a["kw"]), minutes=int(a["minutes"]),
             ready=None if after else DayTime.parse(ready), after=after, done_by=DayTime.parse(a["done_by"]),
             start=a.get("start", "smart"), noisy=bool(a.get("noisy", False)), led=a.get("led"),
-            motor_speed=int(a.get("motor_speed", 200)) if a.get("output") == "motor" else 0))
+            motor_speed=int(a.get("motor_speed", 200)) if a.get("output") == "motor" else 0,
+            days=parse_days(a.get("days"))))
 
     ev = None
     if raw.get("ev"):
