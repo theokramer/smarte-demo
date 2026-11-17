@@ -6,6 +6,19 @@ struct SmartEApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var store = AppStore()
 
+    init() {
+        let appearance = UITabBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = UIColor(Theme.card)
+        appearance.shadowColor = UIColor(Theme.line)
+        appearance.stackedLayoutAppearance.normal.iconColor = UIColor(Theme.muted)
+        appearance.stackedLayoutAppearance.normal.titleTextAttributes = [.foregroundColor: UIColor(Theme.muted), .font: UIFont(name: "Inter-Regular", size: 11) ?? UIFont.systemFont(ofSize: 11)]
+        appearance.stackedLayoutAppearance.selected.iconColor = UIColor(Theme.green)
+        appearance.stackedLayoutAppearance.selected.titleTextAttributes = [.foregroundColor: UIColor(Theme.green), .font: UIFont(name: "Inter-SemiBold", size: 11) ?? UIFont.systemFont(ofSize: 11, weight: .semibold)]
+        UITabBar.appearance().standardAppearance = appearance
+        UITabBar.appearance().scrollEdgeAppearance = appearance
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -19,7 +32,7 @@ struct SmartEApp: App {
     }
 }
 
-/// Notifications: ask once, show them while the app is open, follow their deep link when tapped.
+/// Ask for notification permission only when the user enables it during setup or requests a reminder.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     weak var store: AppStore?
 
@@ -27,8 +40,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
-            if granted { DispatchQueue.main.async { application.registerForRemoteNotifications() } }
+        center.getNotificationSettings { settings in
+            if settings.authorizationStatus == .authorized { DispatchQueue.main.async { application.registerForRemoteNotifications() } }
         }
         return true
     }
@@ -57,18 +70,18 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var store = store
-        TabView(selection: $store.tab) {
-            TodayView()
-                .tabItem { Label("Heute", systemImage: "sun.max") }
-                .tag(AppStore.Tab.today)
-            WeekView()
-                .tabItem { Label("Woche", systemImage: "calendar") }
-                .tag(AppStore.Tab.week)
-            SavingsView()
-                .tabItem { Label("Ersparnis", systemImage: "eurosign.circle") }
-                .tag(AppStore.Tab.savings)
+        Group {
+            if store.hasOnboarded || ProcessInfo.processInfo.arguments.contains("-skipOnboarding") {
+                TabView(selection: $store.tab) {
+                    TodayView().tabItem { Label(tr("Heute", "Today"), image: "86-408-imgFrame") }.tag(AppStore.Tab.today)
+                    WeekView().tabItem { Label(tr("Woche", "Week"), image: "86-408-imgFrame1") }.tag(AppStore.Tab.week)
+                    SavingsView().tabItem { Label(tr("Ersparnis", "Savings"), image: "86-408-imgFrame2") }.tag(AppStore.Tab.savings)
+                }
+            } else { SetupView() }
         }
         .tint(Theme.green)
+        .preferredColorScheme(.light)
         .sheet(isPresented: $store.showDemo) { DemoPanel().environment(store) }
+        .sheet(isPresented: $store.showSettings) { SettingsView().environment(store) }
     }
 }

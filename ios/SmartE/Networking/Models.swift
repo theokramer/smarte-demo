@@ -92,6 +92,15 @@ struct TodayItem: Codable, Equatable, Identifiable {
     let kind: String          // manual_task | auto | info
     let saves: Double
     let deep_link: String
+    var hhmm: String { time.contains("T") ? String(time.dropFirst(11).prefix(5)) : time }
+
+    /// Keeps the actual instruction (including timer delays) without repeating the appliance name.
+    var instruction: String {
+        if let range = title.range(of: " timer to ") { return "Set timer to " + title[range.upperBound...] }
+        if let range = title.range(of: ": Startzeit auf ") { return "Timer auf " + title[range.upperBound...] }
+        if kind == "manual_task" { return tr("Starten um ", "Start at ") + hhmm }
+        return tr("Startet ", "Starts ") + hhmm
+    }
 }
 
 struct Today: Codable, Equatable {

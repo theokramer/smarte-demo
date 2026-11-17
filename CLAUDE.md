@@ -32,6 +32,7 @@ engine/smarte/scenario.py    scripted days (inputs only, whitelist schema)
 engine/smarte/baseline.py    the same house without SmartE + the fair "saved" count
 engine/smarte/story.py       Director stories (SPEC §8.3): cause ► effect from consecutive decisions, 10-min debounce
 engine/smarte/today.py       Today items for the app (money + times, never kW), DE/EN; morning message
+engine/smarte/daysheet.py    day sheet (Excel): `smarte day-sheet` writes the empty one, `smarte import-day` makes a scenario of a filled one
 engine/smarte/rehearse.py    `make rehearse`: the demo day headless, chapter by chapter, checks all story types
 engine/smarte/validate.py    `make validate`: 365 days per market, every promise checked each tick
 engine/smarte/clock.py       clocks; use `elapsed`/`later` for real time, never subtract local times
@@ -71,6 +72,8 @@ python -m smarte calibrate --port <port>              # photo sensor dark/bright
 python -m smarte run --scenario demo/scenarios/demo-day-de.yaml --open   # the scripted demo day
 python -m smarte run --demo --replay 2026-06-20 --open                   # a real past day (Open-Meteo + aWATTar history)
 make rehearse                                         # the demo day's stories, must show 12 of 12 types
+make demo                                             # backend + Director (http://localhost:8000/director) + iOS app
+make live                                             # backend in live mode: real clock, Open-Meteo, aWATTar, photo sensor A0 = the sun
 ```
 
 ### Known status
@@ -80,10 +83,21 @@ make rehearse                                         # the demo day's stories, 
   (core installed 2026-11-10). The user decided not to pursue the Wokwi house (M2); real hardware instead.
 - California prices in the config are illustrative.
 
+## Demo rule: calm
+A demo day has about 8 headline moments (story severity `story`/`big`); everything else is `info` and only goes to the log.
+The Director's default view is simple ("Details" / key I shows the rest). The app's Today headline and list change only when
+something real happens. Keep it that way: `backend/tests/test_api.py::test_a_demo_day_is_calm` counts.
+
 ## Scenario rule
 Only the world is simulated. Scenario files hold inputs only (routine, load times, start temperatures, weather, prices), never
 outcomes, and a schema check rejects outcome fields. Chapter titles describe the world, and every Director caption comes from
 a real engine decision. See `docs/SPEC.md` §8.4.
+A cloud in a scenario is a surprise, or the weather service sees it all day (`forecast: true`) or only from some time on
+(`forecast_from: "11:00"`). The cloudy day uses that to make the forecast change at 11:00; the washer's move from 12:00 to 14:00
+comes from the planner, and the runner re-fetches forecast and prices by the house's clock.
+A scenario can also hold measured curves (`sun.actual`, `sun.forecasts` with `asked_at`, `temperature.actual`,
+`prices.exchange`): that is what `python -m smarte import-day <sheet.xlsx>` writes into `demo/scenarios/`, and the backend
+lists every scenario file there that has a `title`. The sheet's "when it really ran" column is never read.
 
 ## Design files (Figma)
 - App design: https://www.figma.com/design/UGwpwI24XSYrrIs6Hw86gR — page **"SmartE · Simple (v3)"** is the latest:

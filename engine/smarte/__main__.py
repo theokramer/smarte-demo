@@ -23,7 +23,7 @@ import json
 import shutil
 import subprocess
 
-from .arduino import LIGHT_NAMES, SerialLink, SimulatedLink, calibration_range, find_arduino
+from .arduino import LIGHT_NAMES, SerialLink, SimulatedLink, apply_calibration, calibration_range, find_arduino
 from .clock import DemoClock, RealClock
 from .config import hhmm_to_time, load_config
 from .house import HouseState, update_jobs
@@ -63,12 +63,8 @@ def _resolve_port(args) -> None:
 
 def _apply_calibration(cfg) -> None:
     """Use the photo sensor range measured by `smarte hwtest` (room light = bright, covered = dark)."""
-    try:
-        c = json.loads(CALIBRATION.read_text())
-        cfg.sensor.dark_raw, cfg.sensor.bright_raw = int(c["dark_raw"]), int(c["bright_raw"])
+    if apply_calibration(cfg, CALIBRATION):
         print(f"Photo sensor: dark {cfg.sensor.dark_raw}, bright {cfg.sensor.bright_raw} (from smarte hwtest)")
-    except (OSError, KeyError, ValueError):
-        pass
 
 
 def cmd_run(args) -> None:
@@ -213,6 +209,33 @@ def _upload(port: str) -> bool:
     return True
 
 
+def cmd_day_sheet(args) -> None:
+    from .daysheet import write_template
+    path = Path(args.file)
+    if path.exists() and not args.force:
+        raise SystemExit(f"{path} is already there. Pick another name, or add --force to replace it with an empty sheet.")
+    print(f"Empty day sheet: {write_template(path)}\nFill the yellow cells, then:  python -m smarte import-day {path}")
+
+
+def cmd_import_day(args) -> None:
+    from .daysheet import SheetError, import_day
+    from .rehearse import rehearse
+    from .scenario import ScenarioError
+    try:
+        out, day = import_day(args.file, args.out)
+    except (SheetError, ScenarioError) as e:
+        raise SystemExit(f"{args.file} can't become a day yet:\n{e}")
+    print(f"{day.raw['title']}  ->  {out}")
+    for note in day.notes:
+        print(f"  note: {note}")
+    r = rehearse(str(out))
+    print("\nThe day's headline moments (decided by the house, not read from the sheet):")
+    for s in r.stories:
+        if s.severity != "info":
+            print(f"  {s.t:%H:%M}  {s.caption}")
+    print(f"\n{r.summary}\nRun it:  make demo  (it is in the list of days)   or   python -m smarte rehearse {out} --allow-missing")
+
+
 def cmd_hwtest(args) -> None:
     """First contact: find the board, put the sketch on it if needed, test the LEDs and the photo sensor."""
     port = args.port if args.port and args.port != "auto" else find_arduino()
@@ -341,6 +364,16 @@ def main() -> None:
     hw.add_argument("--upload", action="store_true", help="upload the sketch even if it's already there")
     hw.add_argument("--seconds", type=int, default=10)
     hw.set_defaults(func=cmd_hwtest)
+
+    ds = sub.add_parser("day-sheet", help="write an empty Excel sheet for the data of one day")
+    ds.add_argument("file", help="e.g. demo/data/my-day.xlsx")
+    ds.add_argument("--force", action="store_true", help="replace the file if it is already there")
+    ds.set_defaults(func=cmd_day_sheet)
+
+    im = sub.add_parser("import-day", help="make a demo day (scenario file) from a filled day sheet")
+    im.add_argument("file", help="the filled Excel sheet")
+    im.add_argument("--out", help="where to write the scenario (default: demo/scenarios/<date>-<place>.yaml)")
+    im.set_defaults(func=cmd_import_day)
 
     sub.add_parser("ports", help="list serial ports").set_defaults(func=cmd_ports)
 

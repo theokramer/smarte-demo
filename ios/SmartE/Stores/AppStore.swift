@@ -18,6 +18,22 @@ final class AppStore {
     var lastError: String?
     var busy = false
     var showDemo = false
+    var showSettings = false
+    var hasOnboarded = UserDefaults.standard.bool(forKey: "hasOnboarded") {
+        didSet { UserDefaults.standard.set(hasOnboarded, forKey: "hasOnboarded") }
+    }
+    var preferences: HomePreferences = {
+        guard let data = UserDefaults.standard.data(forKey: "homePreferences"),
+              let saved = try? JSONDecoder().decode(HomePreferences.self, from: data) else { return HomePreferences() }
+        return saved
+    }() {
+        didSet { if let data = try? JSONEncoder().encode(preferences) { UserDefaults.standard.set(data, forKey: "homePreferences") } }
+    }
+    var completedItems: Set<String> = []
+    var remindedItems: Set<String> = []
+    var markingItems: Set<String> = []
+    var planApproved = false
+    var actionError: String?
     var highlightItem: String?
 
     var serverURL: String {
@@ -32,6 +48,8 @@ final class AppStore {
     @ObservationIgnored private var lastTodayFetch = Date.distantPast
     @ObservationIgnored private var todayTask: Task<Void, Never>?
     @ObservationIgnored private var lastScenario: String?
+    @ObservationIgnored private var planDay: String?
+    @ObservationIgnored private var started = false
 
     init() {
         let url = UserDefaults.standard.string(forKey: "server") ?? "http://localhost:8000"
@@ -52,6 +70,8 @@ final class AppStore {
     }
 
     func start() {
+        guard !started else { return }
+        started = true
         live.connect()
         Task { await loadScenarios() }
     }
@@ -67,6 +87,8 @@ final class AppStore {
 
     private func handle(_ m: StreamMessage) {
         if let f = m.frame {
+            let key = (f.scenario ?? "") + String((f.t ?? "").prefix(10))
+            if key != planDay { resetPlan(); planDay = key }
             if f.scenario != lastScenario { stories = []; lastScenario = f.scenario; week = nil; savings = nil }
             frame = f
             if let s = f.scenarios, !s.isEmpty { scenarios = s }
@@ -121,27 +143,65 @@ final class AppStore {
 
     // MARK: - demo controls
 
-    func control(_ action: String, _ value: Any? = nil) async {
+    @discardableResult
+    func control(_ action: String, _ value: Any? = nil) async -> Bool {
+        guard !busy else { return false }
         busy = true
         defer { busy = false }
         do {
             frame = try await api.control(action, value)
             lastError = nil
-            if action == "start" || action == "reset" { stories = []; today = nil; lastTodayFetch = .distantPast }
+            if action == "start" || action == "reset" { resetPlan(); stories = []; today = nil; lastTodayFetch = .distantPast }
             lastTodayFetch = .distantPast
             refreshTodaySoon()
+            return true
         } catch {
             lastError = error.localizedDescription
+            return false
         }
     }
 
-    func startDay(_ id: String) async {
-        await control("start", id)
-        tab = .today
+    @discardableResult
+    func startDay(_ id: String) async -> Bool {
+        let success = await control("start", id)
+        if success { tab = .today }
+        return success
     }
 
-    func mark(_ item: TodayItem, _ what: String) async {
-        try? await api.markItem(item.id, what)
+    @discardableResult
+    func mark(_ item: TodayItem, _ what: String) async -> Bool {
+        guard !markingItems.contains(item.id) else { return false }
+        markingItems.insert(item.id)
+        defer { markingItems.remove(item.id) }
+        do {
+            if what == "remind" {
+                try await Reminders.schedule(id: item.id, title: "SmartE", body: item.title + ". " + item.subtitle,
+                    date: Reminders.nextTime(item.hhmm), link: item.deep_link)
+            }
+            try await api.markItem(item.id, what)
+            if what == "done" { completedItems.insert(item.id) } else { remindedItems.insert(item.id) }
+            actionError = nil
+            return true
+        } catch { actionError = error.localizedDescription; return false }
+    }
+
+    func approvePlan() async {
+        for item in today?.items ?? [] where item.kind == "manual_task" && !completedItems.contains(item.id) {
+            guard await mark(item, "done") else { return }
+        }
+        planApproved = true
+    }
+
+    private func resetPlan() {
+        completedItems = []; remindedItems = []; markingItems = []; planApproved = false; actionError = nil
+    }
+
+    func savePreferences() async -> Bool {
+        guard preferences.isValid, !busy else { return false }
+        busy = true
+        defer { busy = false }
+        do { try await api.savePreferences(preferences); actionError = nil; return true }
+        catch { actionError = error.localizedDescription; return false }
     }
 
     func registerPushToken(_ token: String) {

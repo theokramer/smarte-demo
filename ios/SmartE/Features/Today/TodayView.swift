@@ -2,243 +2,193 @@ import SwiftUI
 
 struct TodayView: View {
     @Environment(AppStore.self) private var store
-    @State private var approved = false
+    private var phase: String { store.today?.phase ?? store.frame.phase ?? "morning" }
 
     var body: some View {
-        let frame = store.frame
-        let today = store.today
-        ZStack(alignment: .top) {
-            Theme.bg.ignoresSafeArea()
-            if frame.isRunning {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        HouseHero(frame: frame, phase: today?.phase ?? frame.phase)
-                            .frame(height: 420)
-                        panel(today, frame)
-                            .background(Theme.bg, in: UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32))
-                            .offset(y: -32)
+        LivingScreen(phase: phase) {
+            if store.frame.isRunning, let today = store.today, today.ready {
+                ScreenHeading(eyebrow: eyebrow, title: today.headline ?? tr("Dein Tag", "Your day"),
+                              subtitle: phase == "morning" ? nil : today.sublines?.first)
+                if phase != "evening" && phase != "night", let timeline = today.timeline {
+                    TimelineBar(timeline: timeline, now: today.now ?? store.frame.hhmm)
+                }
+                if phase == "morning" {
+                    Text(tr("Bevor du gehst", "Before you leave")).font(Theme.font(14, .semibold)).foregroundStyle(Theme.muted)
+                }
+                if store.planApproved && phase == "morning" {
+                    Label(tr("Alles bereit. Wir kümmern uns um den Rest.", "All set. We’ll take care of the rest."), systemImage: "checkmark.circle.fill")
+                        .font(Theme.font(16, .medium)).foregroundStyle(Theme.green).padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.greenLight, in: RoundedRectangle(cornerRadius: 20))
+                    Button(tr("Plan ansehen", "View plan")) { store.planApproved = false }.font(Theme.font(14, .medium))
+                } else {
+                    ForEach(today.items ?? []) { item in
+                        PlanItemRow(item: item, morning: phase == "morning")
                     }
                 }
-                .ignoresSafeArea(edges: .top)
-                .scrollIndicators(.hidden)
+                if phase != "morning" {
+                    // the sunny and pricey hours are said once: by the timeline by day, by the headline in the evening
+                    if let savings = today.savings {
+                        HStack {
+                            Text(tr("Heute bisher gespart", "Saved so far today")).font(Theme.font(15)).foregroundStyle(Theme.muted)
+                            Spacer()
+                            Text(savings.so_far_text).font(Theme.font(22, .medium)).foregroundStyle(Theme.green).monospacedDigit()
+                        }.padding(.top, 2)
+                    }
+                } else if !store.planApproved {
+                    Button {
+                        Task { await store.approvePlan() }
+                    } label: {
+                        if !store.markingItems.isEmpty { ProgressView().tint(.white) }
+                        else { Text(tr("Klingt gut", "Sounds good") + (today.savings.map { " · " + tr("spart ", "save ") + $0.expected_text } ?? "")) }
+                    }.buttonStyle(PrimaryButtonStyle()).disabled(!store.markingItems.isEmpty)
+                    .accessibilityIdentifier("approvePlan")
+                }
+                if let error = store.actionError { InlineError(message: error) }
+                if !store.connected {
+                    InlineError(message: tr("Verbindung unterbrochen. Die letzten Daten bleiben sichtbar.", "Connection lost. Showing the last update."), retry: store.reconnect)
+                }
+                if let story = store.stories.first {
+                    DisclosureGroup(tr("Warum dieser Plan?", "Why this plan?")) {
+                        Text(story.sentence).font(Theme.font(14)).foregroundStyle(Theme.muted).padding(.top, 8)
+                    }.font(Theme.font(13, .medium)).tint(Theme.muted).padding(.top, 6)
+                }
+            } else if store.frame.isRunning && store.lastError == nil {
+                ScreenHeading(eyebrow: tr("Heute", "Today"), title: tr("Dein Plan wird vorbereitet", "Getting your day ready"))
+                ProgressView().frame(maxWidth: .infinity).padding(30)
             } else {
                 EmptyDayView()
             }
-            topBar(frame)
         }
+        .task { await store.loadToday() }
+        .refreshable { await store.loadToday() }
     }
 
-    // MARK: - top bar: clock + demo button
-
-    private func topBar(_ f: LiveFrame) -> some View {
-        HStack {
-            if f.isRunning {
-                Text(f.clock ?? "")
-                    .font(.system(size: 15, weight: .semibold).monospacedDigit())
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.white.opacity(0.9), in: Capsule())
-            }
-            Spacer()
-            Button { store.showDemo = true } label: {
-                Label("Demo", systemImage: store.connected ? "play.circle.fill" : "wifi.slash")
-                    .font(.system(size: 15, weight: .semibold))
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.white.opacity(0.9), in: Capsule())
-            }
-            .tint(store.connected ? Theme.green : Theme.terra)
-            .accessibilityLabel(Text("Demo-Steuerung"))
+    private var eyebrow: String {
+        if phase == "morning" {
+            let day = String((store.frame.t ?? "").prefix(10))
+            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+            let text = f.date(from: day)?.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) ?? ""
+            return tr("Guten Morgen", "Good morning") + " · " + text
         }
-        .padding(.horizontal, Theme.pad)
-        .padding(.top, 4)
-    }
-
-    // MARK: - the panel over the hero
-
-    @ViewBuilder
-    private func panel(_ t: Today?, _ f: LiveFrame) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(t?.headline ?? " ")
-                    .font(.system(size: 30, weight: .medium))
-                    .foregroundStyle(Theme.ink)
-                    .lineSpacing(2)
-                ForEach(t?.sublines ?? [], id: \.self) { s in
-                    Text(s).font(.system(size: 16)).foregroundStyle(Theme.muted)
-                }
-            }
-            .padding(.top, 26)
-
-            if let tl = t?.timeline { TimelineBar(timeline: tl, now: t?.now ?? f.hhmm) }
-
-            if let story = store.stories.first {
-                Card(fill: Theme.sunLight.opacity(0.7)) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Warum? · \(story.hhmm)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
-                        Text(story.sentence).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.ink)
-                    }
-                }
-                .id(story.id)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-
-            let items = t?.items ?? []
-            if !items.isEmpty {
-                Text("Dein Plan").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted)
-                    .textCase(.uppercase)
-                VStack(spacing: 10) {
-                    ForEach(items) { item in
-                        ItemRow(item: item, currency: t?.currency, highlighted: store.highlightItem == item.id)
-                    }
-                }
-            }
-            ForEach(t?.info ?? []) { item in ItemRow(item: item, currency: t?.currency, highlighted: false) }
-
-            if let s = t?.savings {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Heute gespart").font(.system(size: 13)).foregroundStyle(Theme.muted)
-                        Text(s.so_far_text).font(.system(size: 28, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Theme.green)
-                            .contentTransition(.numericText())
-                    }
-                    Spacer()
-                    Image(systemName: "leaf.fill").font(.system(size: 28)).foregroundStyle(Theme.greenLight)
-                }
-                .padding(18)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                if (t?.phase == "morning") && s.expected >= 0.05 && !items.filter({ $0.kind == "manual_task" }).isEmpty {
-                    Button {
-                        approved = true
-                        Task { for i in items where i.kind == "manual_task" { await store.mark(i, "done") } }
-                    } label: {
-                        Text(approved ? String(localized: "Gemacht ✓") : String(localized: "Klingt gut · spart \(s.expected_text)"))
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(approved)
-                }
-            }
-            Spacer(minLength: 110)                       // clear of the floating tab bar
-        }
-        .padding(.horizontal, Theme.pad)
-        .animation(.easeInOut, value: store.stories.first?.id)
+        return (phase == "evening" || phase == "night" ? tr("Abends", "Evening") : tr("Jetzt", "Now")) + " · " + store.frame.hhmm
     }
 }
 
-struct ItemRow: View {
+struct PlanItemRow: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
     let item: TodayItem
-    var currency: String?
-    let highlighted: Bool
+    let morning: Bool
+    @State private var expanded = false
 
-    private var code: String { currency == "$" ? "USD" : "EUR" }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: Theme.symbol(item.icon))
-                .font(.system(size: 20))
-                .foregroundStyle(item.kind == "info" ? Theme.muted : Theme.green)
-                .frame(width: 40, height: 40)
-                .background(item.kind == "info" ? Theme.bg : Theme.greenLight, in: Circle())
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.ink)
-                Text(item.subtitle).font(.system(size: 14)).foregroundStyle(Theme.muted)
-                if item.saves >= 0.01 {
-                    Text("spart \(item.saves, format: .currency(code: code))")
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.green)
-                }
-            }
-            Spacer(minLength: 0)
+    private var checked: Bool { store.completedItems.contains(item.id) }
+    private var isTask: Bool { item.kind != "info" }
+    private var label: String {
+        ["washer", "dryer", "dishwasher", "car"].contains(item.icon) ? localizedMachine(item.icon) : item.title
+    }
+    private var detail: String {
+        if checked { return tr("Erledigt", "Done") }
+        if let machine = store.frame.machines?.first(where: { $0.name.lowercased() == item.icon }), machine.running {
+            return tr("Fertig ", "Done ") + (machine.done_at ?? item.time)
         }
-        .padding(14)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(highlighted ? Theme.green : .clear, lineWidth: 2))
+        if item.kind == "info" { return item.subtitle }
+        return item.instruction
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                DesignIcon(name: Theme.asset(item.icon)).frame(width: 36, height: 36)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(label).font(Theme.font(16, .medium)).foregroundStyle(Theme.ink)
+                    if typeSize.isAccessibilitySize { Text(detail).font(Theme.font(14)).foregroundStyle(Theme.muted) }
+                }
+                Spacer(minLength: 4)
+                if !typeSize.isAccessibilitySize {
+                    Text(detail).font(Theme.font(14)).foregroundStyle(checked || !morning ? Theme.green : Theme.muted)
+                        .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                }
+                if morning && isTask {
+                    Button { Task { await store.mark(item, "done") } } label: {
+                        Group {
+                            if store.markingItems.contains(item.id) { ProgressView() }
+                            else { Image(systemName: checked ? "checkmark" : "").font(.system(size: 14, weight: .bold)) }
+                        }.frame(width: 26, height: 26).foregroundStyle(.white)
+                            .background(checked ? Theme.green : .white, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(checked ? Theme.green : Theme.line, lineWidth: 2))
+                            .frame(width: 32, height: 44)
+                    }.disabled(checked || store.markingItems.contains(item.id))
+                        .accessibilityLabel(tr("Als erledigt markieren: ", "Mark done: ") + label)
+                }
+            }.padding(.vertical, 7).frame(minHeight: 50)
+            if !morning && item.kind == "manual_task" && !checked {
+                Button { Task { await store.mark(item, "remind") } } label: {
+                    Text(store.remindedItems.contains(item.id) ? tr("Erinnerung gesetzt", "Reminder set") : tr("Erinnere mich ", "Remind me ") + item.hhmm)
+                        .font(Theme.font(14, .semibold)).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(Theme.green, in: Capsule())
+                }.disabled(store.remindedItems.contains(item.id) || store.markingItems.contains(item.id))
+                    .frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, 7)
+            }
+            Rectangle().fill(Theme.line).frame(height: 1)
+        }
+        .padding(.horizontal, store.highlightItem == item.id ? 8 : 0)
+        .background(store.highlightItem == item.id ? Theme.greenLight : .clear, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
-/// Now → the next hours: sunny & cheap stretches and pricey ones (docs/SPEC.md §9).
 struct TimelineBar: View {
     let timeline: Today.Timeline
     let now: String
-
-    private func minutes(_ s: String) -> Double {
-        let p = s.split(separator: ":").compactMap { Double($0) }
-        return p.count == 2 ? p[0] * 60 + p[1] : 0
-    }
-
-    /// Where a segment sits on the bar (it may run past midnight).
-    private func place(_ seg: Today.Segment, start: Double, span: Double, width: CGFloat) -> (x: CGFloat, width: CGFloat) {
-        var a = minutes(seg.start), b = minutes(seg.end)
-        if a < start { a += 24 * 60 }
-        if b <= a { b += 24 * 60 }
-        let x0 = max(0, (a - start) / span) * width, x1 = min(1, (b - start) / span) * width
-        return (x0, max(6, x1 - x0))
-    }
-
+    private var segments: [Today.Segment] { timeline.segments.filter { $0.kind == "sunny" || $0.kind == "pricey" || $0.kind == "expensive" } }
     var body: some View {
-        let start = minutes(timeline.from)
-        var end = minutes(timeline.to)
-        if end <= start { end += 24 * 60 }
-        let span = end - start
-        return VStack(alignment: .leading, spacing: 6) {
+        VStack(spacing: 8) {
             GeometryReader { geo in
-                let w = geo.size.width
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.line).frame(height: 12)
-                    ForEach(timeline.segments, id: \.self) { seg in
-                        let r = place(seg, start: start, span: span, width: w)
-                        Capsule()
-                            .fill(seg.kind == "sunny" ? Theme.sun : Theme.terraSegment)
-                            .frame(width: r.width, height: 12)
-                            .offset(x: r.x)
+                let position = TimelineGeometry.position(now, from: timeline.from, to: timeline.to)
+                ZStack(alignment: .topLeading) {
+                    Capsule().fill(Color(hex: 0xE6E7E1)).frame(height: 8).offset(y: 22)
+                    ForEach(segments, id: \.self) { s in
+                        if let interval = TimelineGeometry.interval(start: s.start, end: s.end, from: timeline.from, to: timeline.to) {
+                            Capsule().fill(s.kind == "sunny" ? Theme.sun : Theme.terraSegment)
+                                .frame(width: max(2, geo.size.width * (interval.upperBound-interval.lowerBound)), height: 8)
+                                .offset(x: geo.size.width * interval.lowerBound, y: 22)
+                        }
                     }
-                    Circle().fill(Theme.ink).frame(width: 16, height: 16).overlay(Circle().stroke(.white, lineWidth: 3))
+                    VStack(spacing: 5) {
+                        Text(tr("Jetzt", "Now")).font(Theme.font(11, .semibold)).foregroundStyle(Theme.ink)
+                        Circle().fill(Theme.ink).frame(width: 16, height: 16).overlay(Circle().stroke(.white, lineWidth: 3)).shadow(color: .black.opacity(0.2), radius: 2, y: 2)
+                    }.position(x: min(geo.size.width-18, max(18, geo.size.width * position)), y: 17)
                 }
-            }
-            .frame(height: 16)
-            HStack {
-                Text("Jetzt").font(.system(size: 12, weight: .semibold))
-                Spacer()
-                ForEach(timeline.segments.prefix(2), id: \.self) { seg in
-                    Text("\(seg.label) \(seg.start)–\(seg.end)")
-                        .font(.system(size: 12))
-                        .foregroundStyle(seg.kind == "sunny" ? Theme.ink : Theme.terra)
+            }.frame(height: 33)
+            HStack(alignment: .top, spacing: 16) {
+                ForEach(segments.prefix(2), id: \.self) { s in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.kind == "sunny" ? tr("Sonnig & günstig", "Sunny & cheap") : tr("Teuer", "Pricey"))
+                            .font(Theme.font(12, .semibold)).foregroundStyle(s.kind == "sunny" ? Color(hex: 0x9E7314) : Theme.terra)
+                        Text(s.start + " – " + s.end).font(Theme.font(12)).foregroundStyle(Theme.muted)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }
-            .foregroundStyle(Theme.muted)
-        }
+            }.padding(.leading,  min(112, 50))
+        }.padding(.bottom, 6).accessibilityElement(children: .combine)
     }
 }
 
-/// No day running yet: the one big action is starting one.
 struct EmptyDayView: View {
     @Environment(AppStore.self) private var store
-
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            Image(systemName: "house.and.flag").font(.system(size: 64)).foregroundStyle(Theme.sun)
-            Text("Starte einen Tag").font(.system(size: 30, weight: .medium))
-            Text("Die Welt ist geskriptet, das Haus entscheidet selbst.")
-                .font(.system(size: 16)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
-            VStack(spacing: 12) {
-                ForEach(store.scenarios) { s in
-                    Button { Task { await store.startDay(s.id) } } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(s.title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.ink)
-                            Text(s.subtitle).font(.system(size: 14)).foregroundStyle(Theme.muted)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(18)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    }
-                    .disabled(store.busy)
+        ScreenHeading(eyebrow: "SmartE", title: tr("Nutze deinen Sonnenschein.", "Use your own sunshine."), subtitle: tr("Starte einen Demo-Tag und sieh, wie dein Haus Energie spart.", "Start a demo day and watch your house save energy."))
+        ForEach(store.scenarios) { scenario in
+            Button { Task { await store.startDay(scenario.id) } } label: {
+                VStack(spacing: 3) {
+                    Text(scenario.title)
+                    Text(scenario.subtitle).font(Theme.font(13)).opacity(0.85)
                 }
-            }
-            if !store.connected {
-                Text("Keine Verbindung zu \(store.serverURL)").font(.system(size: 13)).foregroundStyle(Theme.terra)
-            }
-            if let e = store.lastError { Text(e).font(.system(size: 12)).foregroundStyle(Theme.terra) }
-            Spacer()
+            }.buttonStyle(PrimaryButtonStyle()).disabled(store.busy)
         }
-        .padding(Theme.pad)
+        if store.busy { ProgressView().frame(maxWidth: .infinity) }
+        if !store.connected {
+            InlineError(message: tr("Verbinde dich mit dem Demo-Haus, um deinen Plan zu sehen.", "Connect to the demo house to see your plan."), retry: store.reconnect)
+            Button(tr("Verbindung einrichten", "Connection settings")) { store.showDemo = true }.font(Theme.font(15, .medium))
+        }
     }
 }

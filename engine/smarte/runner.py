@@ -18,6 +18,7 @@ from .story import StoryEvent, StoryTeller
 from .weather import SolarForecast
 
 PRICE_OVERRIDE_HOURS = timedelta(hours=3)   # how far ahead an admin price counts
+FETCH_EVERY = {"forecast": timedelta(minutes=30), "prices": timedelta(minutes=60)}   # on the house's clock
 GRID = {"B": "BUY ", "S": "SELL", "O": "----"}
 SUN_MODES = ("sensor", "script", "blend")
 
@@ -58,7 +59,7 @@ class Runner:
         self.events: list[tuple[str, str]] = []
         self._last_status: Optional[datetime] = None
         self._status_every = timedelta(minutes=status_every_min or (15 if clock.speed > 1 else 5))
-        self._last_fetch_real = {"forecast": -1e9, "prices": -1e9}
+        self._last_fetch: dict = {"forecast": (None, -1e9), "prices": (None, -1e9)}   # (house time, real seconds)
         self.run_id = uuid.uuid4().hex[:8]
         # dashboard overrides (None = automatic)
         self.sun_override: Optional[float] = None      # 0..1 of peak, replaces the photo sensor
@@ -92,13 +93,19 @@ class Runner:
         self._replan = True
 
     def refresh_data(self, now: datetime, force: bool = False) -> None:
-        t = time.monotonic()
-        if force or t - self._last_fetch_real["forecast"] > 30 * 60:
-            self.forecast.refresh(now)
-            self._last_fetch_real["forecast"] = t
-        if force or t - self._last_fetch_real["prices"] > 60 * 60:
-            self.prices.refresh(now)
-            self._last_fetch_real["prices"] = t
+        """Ask the weather service and the price source again, by the house's clock, and plan again with the answer.
+        A source that downloads is asked no more often in real time either (a fast demo day must not flood it)."""
+        real = time.monotonic()
+        for key, source in (("forecast", self.forecast), ("prices", self.prices)):
+            every = FETCH_EVERY[key]
+            at, at_real = self._last_fetch[key]
+            due = at is None or abs(elapsed(at, now)) >= every
+            if due and not source.local:
+                due = real - at_real >= every.total_seconds()
+            if force or due:
+                source.refresh(now)
+                self._last_fetch[key] = (now, real)
+                self._replan = True
 
     def step(self) -> Decision:
         now = self.clock.now()

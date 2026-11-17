@@ -121,6 +121,8 @@ class Schedule:
 # ---------- the price book used by planner and controller ----------
 
 class PriceBook:
+    local = False               # True: refresh() downloads nothing (scripted prices)
+
     def __init__(self, cfg: Config, offline: bool = False, replay_day: Optional[date] = None):
         self.cfg = cfg
         self.offline = offline

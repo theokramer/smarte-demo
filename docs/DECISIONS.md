@@ -126,3 +126,77 @@ photo resistor on A0. New sketch `demo/arduino/smarte_light` (traffic light) nex
 - `demo/scenarios/demo-day-de-cloudy.yaml` (Sat 2026-06-27): grey until 13:30 with a sunny gap 09:30–10:00. The washer waits
   through the gap and starts at 13:30 on sunshine, then the dryer follows at 15:00. New story "SUN FOR A MOMENT ► THE WASHER STILL
   WAITS" (only for a machine planned later the same day). The car story needs at least 0.5 kW of charging.
+
+## 2026-11-17 · A forecast that changes during the day (cloudy demo day)
+- New scenario input on a cloud: `forecast_from: "11:00"` = the weather service only sees this cloud from 11:00 on. Before that
+  its forecast is too rosy. `forecast: true` still means "seen all day", no key means "never seen" (a surprise). Both keys on one
+  cloud are rejected. This is an input about the world: the script never says what the house does with it.
+- The cloudy day (`demo-day-de-cloudy.yaml`) now uses it: in the morning the forecast promises sun from 12:00, at 11:00 it says
+  the clouds stay until 14:00. The washer is planned for 12:00, moves to 14:00 when the new forecast arrives, and the dryer
+  follows at 15:30. Tests move the late cloud to other times and the plan follows each time.
+- The runner fetches forecast (every 30 min) and prices (every 60 min) by the house's clock and plans again with the answer. It
+  used to count real minutes, so a 90-second demo day never asked twice. A source that downloads (Open-Meteo, aWATTar) is still
+  asked at most that often in real time; scripted sources (`local = True`) are asked whenever the house's clock says so.
+- New story `replan`: "NEW FORECAST: SUN ONLY FROM 14:00 ► THE WASHER WAITS UNTIL 14:00". It is told when a machine's planned
+  start moves by 30 minutes or more between two plans and the sun the forecast promises for the old or the new run changed by at
+  least half the machine's power. A plan that moves for another reason (someone leaves, a price) is not this story. It sends the
+  new notification `plan_changed` ("New forecast: the washer starts at 14:00 instead of 12:00.").
+- "Cloudy, sun from 12:00" (morning message, Today headline) now means when the sun is out. It used to subtract the machines
+  the plan itself had put into the sun, so with the washer at 12:00 and lunch at 12:30 it said "sun from 13:15".
+- Open: the washer is a `timer` machine. The engine moves its start after the timer was set, which a real delay timer can't do
+  without someone setting it again. For the demo the washer behaves like a `smart` one.
+
+
+## 2026-11-17 · A calmer demo day
+A 90-second day showed 12 to 14 big captions, and the app's Today screen rewrote itself about 50 times. Now:
+- Stories have headline moments (severity `story` / `big`) and quiet ones (`info`). Headlines: the morning plan, a machine
+  starting, a surprise cloud, a new forecast, selling pays nothing, the car powers the house, someone comes home, the day's
+  savings, the car charging on sun (once a day). Quiet: water heated by the sun, warming before pricey hours, the heat pump
+  resting, buying, showers. A cloud the forecast saw coming is quiet too. Both demo days now have 8 headlines.
+- "SUN FOR A MOMENT ► THE WASHER STILL WAITS" is only told when the forecast says the sun halves before the run would be done.
+  It used to appear on the sunny morning as well.
+- Director: the big caption only shows headline moments, each for at least 6 seconds, and skips ones the clock left behind
+  after a jump. The default view is simple (house, sun / price / who's home, car / washer / dryer / grid, one caption).
+  "Details" (key I) brings back the numbers line, the other chips, the energy chart, the story log and the key hints.
+- App, Today headline: it follows the big things (a machine runs, what kind of day it is, pricey hours, a good time to run
+  things) and no longer flips between "power comes from the grid" and "runs on its own power" (that one needs about 45 minutes
+  of buying). Headline changes per day: 11 before, 6 to 7 now.
+- App, Today list: a stretch that already began says "until 12:30" instead of a start time that moved every 15 minutes, and
+  tomorrow's stretches are left out. List changes per day: 59 / 46 before, 15 to 17 now.
+- App, Today list: the "Sunny & cheap" and "Pricey hours" rows are gone from the list (the API still sends them as `info`).
+  By day the timeline shows them, in the evening the headline says it.
+
+## 2026-11-17 · Live mode: real time, real data
+- A third choice next to the two demo days (Director "Days", the app, `make live`, `--day live`): the real clock, the
+  Open-Meteo forecast, the aWATTar exchange prices and the photo sensor on A0 as the sun (`sun_mode = sensor`). Without a board
+  the forecast stands in for the sensor. The home is `engine/config/germany.yaml` (`--live-config` picks another one).
+- Nothing is scripted, so pause, speed, chapters, jumps and the world buttons answer with an error in live mode.
+- The live frame names its sources (`sources`: weather, prices, sun, the sensor's raw A0 reading), and the Director shows them
+  next to a LIVE badge. Its caption says what the house does right now (`now`: cause and effect from the last decision),
+  because a story needs 10 real minutes to count.
+- The backend now uses the photo sensor calibration from `smarte hwtest` (`.cache/sensor_calibration.json`). It didn't before,
+  so with the real board (dark 998, bright 921) the sensor read as "always bright" and did nothing on demo days either.
+
+## 2026-11-17 · A day from real data: the day sheet and its importer
+- `python -m smarte day-sheet <file.xlsx>` writes an empty Excel sheet for one day (the copy in the repo is
+  `demo/data/SmartE-day-data-template.xlsx`). `python -m smarte import-day <file.xlsx>` makes a scenario file of a filled one
+  in `demo/scenarios/<date>-<place>.yaml`, runs it once and prints the day's headline moments. The backend lists every scenario
+  file with a `title` in that folder, so an imported day appears in the Director and the app next to the two scripted days.
+- Scenario files can now hold measured curves, all inputs: `sun.actual` (kW, 96 quarter hours or 24 hours), `sun.forecasts`
+  (what the weather service promised, each with `asked_at`), `temperature.actual`, `prices.exchange` (ct/kWh) with
+  `fees_ct_per_kwh`, `vat_percent`, `sell_ct_per_kwh`, plus `home`, `car.battery_kwh`, `machines` (done by, power, run time,
+  how it is started, noisy), `routine.meals` / `quiet_hours`, `title`, `subtitle`.
+- The forecast the house sees is the latest snapshot asked at or before now. An hour a later snapshot leaves empty keeps the
+  earlier value. Before the first snapshot of the day the house holds that first one. Without snapshots the forecast is what
+  really happened, so nothing gets re-planned.
+- One day is described, so the days before and after look the same (the plan looks 36 hours ahead).
+- Never read from the sheet: "when it really ran", measured house use, cloud cover. A timeline note that says what the house
+  does ("the washer waits") doesn't become a chapter. `machines` rejects any key that isn't a setting.
+- Conversions the importer makes, each printed as a note: W/m² on the panel to kW (system size × 85 %), a final price back to
+  the exchange price (fees and VAT taken off), shower minutes to 0.25 kWh a minute, empty night rows of the sun to 0.
+- Not supported yet: a price curve for the California home (it pays by a fixed plan), a car that leaves at other times than
+  the people, machines other than washer, dryer and dishwasher.
+- `openpyxl` is needed for the sheet only (`engine[xlsx]`, part of `engine[dev]` and so of `make setup`). The engine itself
+  still runs without it.
+- "Sun from 12:00" now needs a stretch of more than an hour. With forecasts in whole hours, one sunny hour used to count.
+

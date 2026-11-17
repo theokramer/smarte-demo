@@ -77,6 +77,16 @@ def test_the_cloud_is_a_surprise_for_the_forecast():
     assert f.actual_solar_kw(t.replace(hour=12)) == f.solar_kw(t.replace(hour=12))
 
 
+def test_a_cloud_is_forecast_all_day_or_from_some_time_not_both(tmp_path):
+    late = {"at": "12:00", "minutes": 60, "factor": 0.2, "forecast_from": "11:00"}
+    sc = scenario(tmp_path, sun={"curve": "clear_sky", "clouds": [late]})
+    assert sc.clouds[0].known_from.strftime("%H:%M") == "11:00"
+    with pytest.raises(ScenarioError, match="not both"):
+        scenario(tmp_path, sun={"curve": "clear_sky", "clouds": [dict(late, forecast=True)]})
+    with pytest.raises(ScenarioError, match="not an input"):
+        scenario(tmp_path, sun={"curve": "clear_sky", "clouds": [dict(late, replan_at="11:00")]})
+
+
 def test_scenario_inputs_reach_the_house():
     sc = load_scenario(DAY)
     st = HouseState.initial(sc.cfg, sc.start)

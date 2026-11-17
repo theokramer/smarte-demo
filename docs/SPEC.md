@@ -305,6 +305,7 @@ Demo (demo mode only): `POST /demo/control` {play|pause|speed|jump_to|inject{clo
 |---|---|---|---|
 | `morning_plan` | user's time (default 07:30) | "Sunny today. Put the laundry in and set the timer to 4 hours. Saves about €0.85." | Today |
 | `start_now` | manual job planned now & someone home | "Good time to start the dryer — the sun covers it." | Today item |
+| `plan_changed` | a new forecast moves a machine by 30 min or more | "New forecast: the washer starts at 14:00 instead of 12:00." | Today item |
 | `big_laundry_day` | evening before the sunniest day | "Saturday is the sunniest day. Save your laundry for it." | Week |
 | `pricey_soon` (opt-in) | 30 min before expensive hours | "Pricey hours start at 4 pm. Your car will power the house." | Today |
 | `weekly_savings` | Sunday 18:00 | "You saved €18.40 this week with your sunshine." | Savings |
@@ -395,6 +396,7 @@ Rules that make it "trivially visible":
 | someone comes home | YOU'RE HOME ► LIGHTS ON, DRYER CAN START | who's home, rooms, L8, L6 | push `start_now` |
 | buying from grid (unavoidable) | NO SUN, CAR AT TRIP LEVEL ► WE BUY THE CHEAPEST WE CAN | time/price, grid | — |
 | morning plan time | 07:30 ► YOUR PLAN FOR TODAY | phone | push `morning_plan` |
+| a new forecast moves a machine's planned start | NEW FORECAST: SUN ONLY FROM 14:00 ► THE WASHER WAITS UNTIL 14:00 | sun, washer | push `plan_changed` |
 | end of day | TODAY YOU SAVED €X | money | Savings |
 
 Each event: `{id, t, cause{kind,label,value}, effect{kind,label,value}, caption, detail, highlight[], severity, phone_screen?}`.
@@ -429,6 +431,13 @@ chapters:   # shown in the timeline; ←/→ jump here
   - {at: "18:30", title: "Dinner, and power gets expensive"}
   - {at: "22:00", title: "The day ends"}
 ```
+A cloud is a surprise unless the weather service sees it: `forecast: true` = all day, `forecast_from: "11:00"` = only from
+then on (the forecast changes during the day and the plan has to follow; `demo-day-de-cloudy.yaml`).
+
+A day can also come from measured data: `sun.actual` (the power the panels made), `sun.forecasts` (what the weather service
+promised, each with `asked_at`), `temperature.actual`, `prices.exchange`. `python -m smarte import-day <sheet.xlsx>` writes such
+a file from a filled day sheet (`demo/data/SmartE-day-data-template.xlsx`). Still inputs only: when a machine ran is not read.
+
 Also `demo-day-ca.yaml` (Berkeley, USD, PG&E 4–9 pm peak, Net Billing export) and a winter variant
 (`demo-day-de-winter.yaml`, heat pump story).
 

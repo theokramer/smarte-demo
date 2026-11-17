@@ -26,7 +26,7 @@ struct DemoPanel: View {
                 Section {
                     ForEach(store.scenarios) { s in
                         Button {
-                            Task { await store.startDay(s.id); dismiss() }
+                            Task { if await store.startDay(s.id) { dismiss() } }
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {

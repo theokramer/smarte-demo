@@ -1,5 +1,8 @@
 """Backend API: auth, onboarding, starting a day from the app, live frames, stories, controls, pushes."""
+from datetime import datetime, timedelta
+
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from smarte_backend.app import DEMO_TOKEN, create_app
@@ -108,6 +111,130 @@ def test_pushes_at_story_moments(env):
     assert kinds[0] == "morning_plan" and "start_now" in kinds
     assert all(x["aps"]["alert"]["body"] for x in p.sent)
     assert sum(k != "morning_plan" for k in kinds) <= 3
+
+
+def test_a_new_forecast_changes_the_plan_in_the_app(env):
+    """The cloudy day: sun is forecast from 12:00, at 11:00 the weather service says 14:00. The app follows."""
+    c, s, p = env
+    c.post("/v1/demo/control", json={"action": "start", "value": "cloudy"})
+    washer = lambda: next(i for i in c.get("/v1/homes/demo/today?lang=en", headers=H).json()["items"]
+                          if i["id"] == "job-washer")
+    s.advance(5 * 60)                                          # 10:30
+    assert washer()["time"][11:16] == "12:00" and not [x for x in p.sent if x["kind"] == "plan_changed"]
+    s.advance(45)                                              # 11:15
+    assert washer()["time"][11:16] == "14:00"
+    story = next(x for x in c.get("/v1/demo/state").json()["stories"] if x["kind"] == "replan")
+    assert story["caption"] == "NEW FORECAST: SUN ONLY FROM 14:00 ► THE WASHER WAITS UNTIL 14:00"
+    push = next(x for x in p.sent if x["kind"] == "plan_changed")
+    assert push["aps"]["alert"] == {"title": "Plan changed",
+                                    "body": "New forecast: the washer starts at 14:00 instead of 12:00."}
+    assert "kW" not in push["aps"]["alert"]["body"]
+    s.advance(3 * 60)                                          # 14:15
+    f = c.get("/v1/demo/state").json()["frame"]
+    assert next(m for m in f["machines"] if m["name"] == "Washer")["running"] and f["light"] == "G"
+
+
+def test_a_demo_day_is_calm(env):
+    """A day has a handful of headline moments, and the app's Today screen changes only when something real happens."""
+    c, s, p = env
+    for day in ("sunny", "cloudy"):
+        c.post("/v1/demo/control", json={"action": "start", "value": day})
+        heads, lists, last = [], 0, None
+        while s.status.state == "playing":
+            s.advance(4)                                       # one backend tick of a 90-second day
+            t = c.get("/v1/homes/demo/today?lang=en", headers=H).json()
+            if not heads or heads[-1] != t["headline"]:
+                heads.append(t["headline"])
+            cur = [(i["title"], i["subtitle"]) for i in t["items"] + t["info"]]
+            lists += last is not None and cur != last
+            last = cur
+        stories = c.get("/v1/demo/state").json()["stories"]
+        big = [x for x in s.stories if x["severity"] != "info"]
+        assert len(big) <= 8, [x["caption"] for x in big]
+        assert {"morning_plan", "machine_start", "car_powers", "end_of_day"} <= {x["kind"] for x in big}
+        assert len(heads) <= 8, heads
+        assert "Power comes from the grid right now" not in heads and lists <= 20
+        assert stories                                         # the quiet ones are still told, just not as headlines
+    assert [x["kind"] for x in big if x["kind"] in ("replan", "cloud")] == ["replan"]   # the forecast cloud is no headline
+
+
+class FakeBoard:
+    """Stands in for the Arduino on USB: a photo sensor reading and the commands it was sent."""
+    hello, profile, sensor_name = "HELLO smarte-light 1", "light", "Arduino photo sensor"
+
+    def __init__(self, raw):
+        self.raw, self.sent, self._prev = raw, [], None
+
+    def read_sensor(self, now):
+        return self.raw
+
+    def apply(self, out):
+        self.sent.append(out.light)
+
+    def close(self):
+        pass
+
+
+def test_live_mode_runs_on_real_time_and_the_photo_sensor_is_the_sun(tmp_path):
+    cal = tmp_path / "cal.json"
+    cal.write_text('{"dark_raw": 998, "bright_raw": 921}')    # this sensor reads lower when brighter
+    s = DemoSession(port="/dev/fake", autostep=False, live_offline=True, calibration=cal)
+    s._serial = FakeBoard(raw=921)                             # a lamp on the sensor
+    with TestClient(create_app(session=s, db_url=f"sqlite:///{tmp_path}/t.sqlite", autostart="",
+                               pusher=Pusher(lambda: None, enabled=False))) as c:
+        assert "live" in [x["id"] for x in c.get("/v1/demo/state").json()["scenarios"]]
+        f = c.post("/v1/demo/control", json={"action": "start", "value": "live"}).json()
+        now = datetime.now(s.runner.cfg.home.tz)
+        assert f["mode"] == "live" and f["chapters"] == [] and abs(datetime.fromisoformat(f["t"]) - now) < timedelta(minutes=2)
+        assert f["sources"]["sun"] == "Arduino photo sensor" and f["sources"]["sensor_raw"] == 921
+        assert f["sun_kw"] == s.runner.cfg.solar.peak_kw and f["light"] == "G" and f["now"]["cause"] == "THE SUN IS SHINING"
+        s._serial.raw = 998                                    # a hand over the sensor
+        s.tick()
+        f = c.get("/v1/demo/state").json()["frame"]
+        assert f["sun_kw"] == 0 and f["flows"]["to_house"] == 0 and f["now"]["cause"] in ("NO SUN", "POWER IS PRICEY NOW")
+        assert s._serial.sent[0] == "G"
+        for action in ("pause", "next_chapter", "inject"):     # the real world can't be paused or scripted
+            assert c.post("/v1/demo/control", json={"action": action, "value": "cloud"}).status_code == 400
+        assert c.get("/v1/homes/demo/today?lang=en", headers=H).json()["ready"]
+        f = c.post("/v1/demo/control", json={"action": "start", "value": "sunny"}).json()   # back to a scripted day
+        assert f["mode"] == "demo" and f["t"][11:16] == "05:30"
+
+
+def test_the_backend_uses_the_sensor_calibration_on_demo_days_too(tmp_path):
+    cal = tmp_path / "cal.json"
+    cal.write_text('{"dark_raw": 998, "bright_raw": 921}')
+    s = DemoSession(port="/dev/fake", autostep=False, calibration=cal)
+    s._serial = FakeBoard(raw=998)                             # covered: the scripted sun is dimmed to nothing
+    s.start("sunny")
+    s.advance(7 * 60)                                          # 12:30, a sunny noon in the script
+    assert s.runner.last_decision.solar_kw == 0
+    s._serial.raw = 921
+    s.advance(5)
+    assert s.runner.last_decision.solar_kw > 4
+
+
+def test_an_imported_day_is_in_the_list_and_runs(tmp_path):
+    """A scenario file with a title in the scenarios folder (what `smarte import-day` writes) can be started like any day."""
+    sun = [0.0] * 24 + [round(5 * max(0.0, 1 - abs(q - 52) / 28), 2) for q in range(24, 80)] + [0.0] * 16     # 96 quarter hours
+    (tmp_path / "2026-06-30-werder.yaml").write_text(yaml.safe_dump({
+        "title": "Werder · Tue 30 Jun 2026", "subtitle": "a measured day", "date": "2026-06-30", "market": "DE",
+        "seconds_per_day": 90, "sun": {"peak_kw": 6.0, "actual": {"step_minutes": 15, "kw": sun}},
+        "routine": {"weekdays": {"wake": "07:00", "sleep": "23:00", "leave": None, "back": None}},
+        "loads": {"Washer": "07:30"}}), encoding="utf-8")
+    (tmp_path / "notes.yaml").write_text("just: notes\n", encoding="utf-8")       # no title: not a day
+    s = DemoSession(autostep=False, scenario_dir=tmp_path)
+    with TestClient(create_app(session=s, db_url=f"sqlite:///{tmp_path}/t.sqlite", autostart="",
+                               pusher=Pusher(lambda: None, enabled=False))) as c:
+        days = c.get("/v1/demo/state").json()["scenarios"]
+        assert [d["id"] for d in days] == ["sunny", "cloudy", "2026-06-30-werder", "live"]
+        assert days[2]["title"] == "Werder · Tue 30 Jun 2026"
+        f = c.post("/v1/demo/control", json={"action": "start", "value": "2026-06-30-werder"}).json()
+        assert f["mode"] == "demo" and f["t"].startswith("2026-06-30T05:30") and f["sources"]["weather"] == "scenario (measured day)"
+        s.advance(7 * 60)                                      # 12:30: the measured sun, and the washer runs on it
+        f = c.get("/v1/demo/state").json()["frame"]
+        assert f["sun_kw"] == pytest.approx(sun[50], abs=0.01)
+        assert next(m for m in f["machines"] if m["name"] == "Washer")["state"] in ("running", "done")
+        assert c.post("/v1/demo/control", json={"action": "start", "value": "nope"}).status_code == 400
 
 
 def test_onboarding_flow(env):

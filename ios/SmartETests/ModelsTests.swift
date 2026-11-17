@@ -48,6 +48,37 @@ final class ModelsTests: XCTestCase {
         XCTAssertEqual(m.story?.hhmm, "12:00")
     }
 
+    func testTimelineClipsAnOngoingWindow() throws {
+        let interval = try XCTUnwrap(TimelineGeometry.interval(start: "10:00", end: "14:00", from: "12:00", to: "18:00"))
+        XCTAssertEqual(interval.lowerBound, 0)
+        XCTAssertEqual(interval.upperBound, 1.0 / 3, accuracy: 0.001)
+        XCTAssertNil(TimelineGeometry.interval(start: "08:00", end: "09:00", from: "12:00", to: "18:00"))
+    }
+
+    func testTimelineAcrossMidnight() throws {
+        let interval = try XCTUnwrap(TimelineGeometry.interval(start: "23:00", end: "02:00", from: "22:00", to: "06:00"))
+        XCTAssertEqual(interval.lowerBound, 0.125)
+        XCTAssertEqual(interval.upperBound, 0.5)
+        XCTAssertEqual(TimelineGeometry.position("00:00", from: "22:00", to: "06:00"), 0.25)
+    }
+
+    func testPlanInstructionPreservesTimerDelay() {
+        let item = TodayItem(id: "job-washer", title: "Set the washer timer to 4 hours", subtitle: "The sun covers it", icon: "washer", time: "2026-06-20T11:30+02:00", kind: "manual_task", saves: 0.4, deep_link: "smarte://today/washer")
+        XCTAssertEqual(item.hhmm, "11:30")
+        XCTAssertEqual(item.instruction, "Set timer to 4 hours")
+    }
+
+    func testHomePreferencesRoundTripAndValidation() throws {
+        var p = HomePreferences()
+        p.appliances = ["washer", "ev"]
+        p.smart = ["ev"]
+        let decoded = try JSONDecoder().decode(HomePreferences.self, from: JSONEncoder().encode(p))
+        XCTAssertEqual(decoded, p)
+        XCTAssertEqual(decoded.orderedAppliances, ["washer", "ev"])
+        p.address = "   "
+        XCTAssertFalse(p.isValid)
+    }
+
     @MainActor
     func testDeepLinksPickTheTab() {
         let store = AppStore()

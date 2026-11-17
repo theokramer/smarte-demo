@@ -1,0 +1,8 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="battery">
+<path id="Vector" d="M13.75 6.41667H14.6667C15.1529 6.41667 15.6192 6.60982 15.963 6.95364C16.3068 7.29745 16.5 7.76377 16.5 8.25V13.75C16.5 14.2362 16.3068 14.7025 15.963 15.0464C15.6192 15.3902 15.1529 15.5833 14.6667 15.5833H12.8333" stroke-width="1.55833" stroke-linecap="round" stroke-linejoin="round" stroke="#527346"/>
+<path id="Vector_2" d="M5.5 6.41667H3.66667C3.18044 6.41667 2.71412 6.60982 2.3703 6.95364C2.02649 7.29745 1.83333 7.76377 1.83333 8.25V13.75C1.83333 14.2362 2.02649 14.7025 2.3703 15.0464C2.71412 15.3902 3.18044 15.5833 3.66667 15.5833H4.58333" stroke-width="1.55833" stroke-linecap="round" stroke-linejoin="round" stroke="#527346"/>
+<path id="Vector_3" d="M10.0833 6.41667L7.33333 11H11L8.25 15.5833" stroke-width="1.55833" stroke-linecap="round" stroke-linejoin="round" stroke="#527346"/>
+<path id="Vector_4" d="M20.1667 10.0833V11.9167" stroke-width="1.55833" stroke-linecap="round" stroke-linejoin="round" stroke="#527346"/>
+</g>
+</svg>

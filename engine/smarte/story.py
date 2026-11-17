@@ -23,9 +23,13 @@ DEBOUNCE = timedelta(minutes=10)
 GAP = timedelta(minutes=5)  # a condition that hasn't been told yet starts over after a gap this long
 CLOUD_WINDOW = timedelta(minutes=30)
 CLOUD_DROP = 0.4            # the sun falls by more than this share within half an hour
+MOVED = timedelta(minutes=30)   # a machine's planned start moves at least this far before it's a story
 END_OF_DAY = time(22, 0)
 MORNING_AFTER_WAKE = timedelta(minutes=30)
-ONCE_A_DAY = {"water_sun", "morning_plan", "end_of_day"}
+ONCE_A_DAY = {"water_sun", "car_sun", "morning_plan", "end_of_day"}
+# A day has a handful of headline moments (severity "story" or "big"): the morning plan, a machine starting, a surprise
+# cloud, a new forecast, selling paying nothing, the car powering the house, the day's savings. Everything else is true
+# and logged, but quiet (severity "info"): the Director's big caption and the phone only show the headline moments.
 REARM = {"car_powers": timedelta(hours=2), "hp_rest": timedelta(hours=2), "buy": timedelta(hours=1),
          "car_sun": timedelta(hours=1)}   # how long a story must be over before it can be told again (default DEBOUNCE)
 
@@ -71,6 +75,8 @@ class StoryTeller:
         self._before: dict[str, Decision] = {}      # the decision just before a condition started
         self._daily: dict[str, date] = {}
         self._sun: deque = deque()                  # (time, kW) over the last half hour
+        self._plan: Optional[Plan] = None           # the plan before this one
+        self._moved: dict[str, datetime] = {}       # machine -> when its move was last told
         self._n = 0
 
     # ----- helpers -----
@@ -102,7 +108,10 @@ class StoryTeller:
         if p is not None and elapsed(p.time, d.time) > timedelta(hours=1):
             p = self.prev = None                    # a jump: nothing before it counts as a cause
             self._since.clear(); self._off.clear(); self._fired.clear(); self._sun.clear()
-        for parts in self._discrete(d, p, plan, today):
+            self._plan = None
+        old, self._plan = self._plan, plan
+        moved = self._plan_moved(d, old, plan) if old is not None and old is not plan else None
+        for parts in ([moved] if moved else []) + self._discrete(d, p, plan, today):
             if parts["kind"] in ONCE_A_DAY and self._daily.get(parts["kind"]) == d.time.date():
                 continue
             out.append(self._emit(d, parts))
@@ -137,6 +146,50 @@ class StoryTeller:
             self._sun.popleft()
         self.prev = d
         return out
+
+    # ----- the forecast changed and the plan with it -----
+    def _plan_moved(self, d: Decision, old: Plan, new: Plan) -> Optional[dict]:
+        """A machine's planned start moved because the weather service now promises different sun for it."""
+        cfg = self.cfg
+        was_sun, now_sun = ({s.start: s.solar_kw for s in pl.slots} for pl in (old, new))
+
+        def promised(sun: dict, start: datetime, minutes: int) -> Optional[float]:
+            """Average sun a forecast promises for a run from `start` (only the slots both plans cover)."""
+            v = [sun[t] for t in sun if start <= t < start + timedelta(minutes=minutes) and t in was_sun and t in now_sun]
+            return sum(v) / len(v) if v else None
+
+        moves = [(a, old.jobs[a.name], new.jobs[a.name]) for a in cfg.appliances
+                 if a.name in old.jobs and a.name in new.jobs and a.name not in d.started
+                 and abs(new.jobs[a.name].start - old.jobs[a.name].start) >= MOVED]
+        for a, was, jp in moves:
+            if a.name in self._moved and elapsed(self._moved[a.name], d.time) < timedelta(hours=1):
+                continue
+            # the sun promised for the old run and for the new one, before and after the new forecast
+            change = [(b, c) for b, c in ((promised(was_sun, t, a.minutes), promised(now_sun, t, a.minutes))
+                                          for t in (was.start, jp.start)) if b is not None and c is not None]
+            if not any(abs(c - b) >= 0.5 * a.kw for b, c in change):
+                continue                              # it moved for another reason (someone left, a price, …)
+            before, after = change[0]
+            n, N = a.name.lower(), a.name.upper()
+            at = lambda t: f"{t:%H:%M}" + ("" if t.date() == d.time.date() else " TOMORROW")
+            later = jp.start > was.start
+            if later:
+                enough = next((s.start for s in new.slots if s.start >= was.start
+                               and s.solar_kw - s.fixed_kw - s.climate_kw >= 0.5 * a.kw), None)
+                cause = f"NEW FORECAST: SUN ONLY FROM {at(enough)}" if enough else "NEW FORECAST: THE CLOUDS STAY"
+                effect = f"THE {N} WAITS UNTIL {at(jp.start)}" if jp.sunny else f"THE {N} MOVES TO {at(jp.start)}"
+            else:
+                cause = f"NEW FORECAST: SUN ALREADY AT {at(jp.start)}"
+                effect = f"THE {N} MOVES UP TO {at(jp.start)}"
+            then = "the sun covers it then" if jp.sunny else "power is cheapest then"
+            also = "".join(f" · the {b.name.lower()} follows at {at(j.start).lower()}" for b, _, j in moves if b is not a)
+            for b, _, _ in moves:
+                self._moved[b.name] = d.time
+            return _ev("replan", ("sun", cause, self._kw(after)), (n, effect, f"{was.start:%H:%M} → {jp.start:%H:%M}"),
+                       f"the {n} was planned for {was.start:%H:%M} · the forecast promised {self._kw(before)} from the roof "
+                       f"for it, now {self._kw(after)} · new start {at(jp.start).lower()}, {then}{also}",
+                       ["sun", n, "phone"], phone_screen="Today·Now", push="plan_changed")
+        return None
 
     # ----- things that happen at one moment -----
     def _discrete(self, d: Decision, p: Optional[Decision], plan: Plan, today) -> list[dict]:
@@ -208,7 +261,7 @@ class StoryTeller:
                 return _ev("water_sun", ("sun", up, self._kw(d.solar_kw)), ("water", "WATER IS HEATED FOR FREE",
                            f"{d.tank_c:.0f} °C"), f"{self._kw(d.solar_kw)} from the roof · tank {d.tank_c:.0f} → "
                            f"{cfg.water.max_c:.0f} °C · no power bought for it", ["sun", "tank", f"L{cfg.water.led}"],
-                           phone_screen="Today·Now")
+                           severity="info", phone_screen="Today·Now")
             now["water_sun"] = water
 
         car = codes.get("car")
@@ -254,7 +307,7 @@ class StoryTeller:
             now["preheat"] = lambda: _ev("preheat", ("price", "PRICEY HOURS COMING", self._ct(exp)),
                                          ("heat", f"WE {verb} THE HOUSE NOW", f"{d.indoor_c:.1f} °C"),
                                          f"power costs {self._ct(d.buy)} now and at least {self._ct(exp)} soon · "
-                                         f"inside {d.indoor_c:.1f} °C", ["price", "time"] + hp)
+                                         f"inside {d.indoor_c:.1f} °C", ["price", "time"] + hp, severity="info")
         elif cl == "ready_for_you":
             def ready():
                 back = next_back(cfg, d.time) if not d.home else None
@@ -265,20 +318,22 @@ class StoryTeller:
                     cause = ("time", f"YOU GET UP AT {w:%H:%M}", f"{w:%H:%M}")
                 return _ev("ready", cause, ("heat", f"WE {verb} THE HOUSE NOW", f"{d.indoor_c:.1f} °C"),
                            f"inside {d.indoor_c:.1f} °C, outside {d.t_out:.0f} °C · comfortable when you need it",
-                           ["home", "time"] + hp)
+                           ["home", "time"] + hp, severity="info")
             now["ready"] = ready
         elif cl == "rest_expensive":
             now["hp_rest"] = lambda: _ev("hp_rest", ("price", "EXPENSIVE HOUR", self._ct(d.buy)),
                                          ("heat", f"HEAT PUMP RESTS ({d.indoor_c:.0f} °C IS FINE)", "off"),
-                                         f"power costs {self._ct(d.buy)} · inside {d.indoor_c:.1f} °C", ["price"] + hp)
+                                         f"power costs {self._ct(d.buy)} · inside {d.indoor_c:.1f} °C", ["price"] + hp,
+                                         severity="info")
 
         if self._cloud(d):
-            now["cloud"] = lambda: self._cloud_story(d)
+            now["cloud"] = lambda: self._cloud_story(d, plan)
         for a in cfg.appliances:
             jp = plan.jobs.get(a.name)
             # a gap in the clouds: the machine waits for sun later today (not the evening sun before a plan for tomorrow)
             if (jp and jp.sunny and jp.start.date() == d.time.date() and d.devices.get(a.name, "").startswith("planned")
-                    and elapsed(d.time, jp.start) > timedelta(minutes=30) and spare >= 0.5 * a.kw):
+                    and elapsed(d.time, jp.start) > timedelta(minutes=30) and spare >= 0.5 * a.kw
+                    and self._sun_gone(d, plan, a) is not None):
                 now[f"waits_{a.name}"] = (lambda a=a, jp=jp: self._waits_story(d, plan, a, jp))
 
         water = codes.get("water", "")
@@ -305,9 +360,15 @@ class StoryTeller:
             now["buy"] = lambda: self._buy_story(d, plan)
         return now
 
+    @staticmethod
+    def _sun_gone(d: Decision, plan: Plan, a) -> Optional[datetime]:
+        """When the forecast says the sun falls to under half of now, if that is before the machine would be done."""
+        done = d.time + timedelta(minutes=a.minutes)
+        return next((s.start for s in plan.slots if d.time < s.start < done and s.solar_kw < 0.5 * d.solar_kw), None)
+
     def _waits_story(self, d: Decision, plan: Plan, a, jp) -> dict:
         """The sun is out, but the forecast says it won't last long enough for the whole run."""
-        gone = next((s.start for s in plan.slots if s.start > d.time and s.net_kw < 0.5 * a.kw), None)
+        gone = self._sun_gone(d, plan, a)
         n = a.name.lower()
         when = f"gone again at {gone:%H:%M}" if gone else "not lasting"
         return _ev("machine_waits", ("sun", "SUN FOR A MOMENT", self._kw(d.solar_kw)),
@@ -324,10 +385,13 @@ class StoryTeller:
             top = max(top, ref.solar_kw if ref else 0.0)
         return top >= 1.0 and d.solar_kw < (1 - CLOUD_DROP) * top and top - d.solar_kw >= 0.5
 
-    def _cloud_story(self, d: Decision) -> Optional[dict]:
+    def _cloud_story(self, d: Decision, plan: Plan) -> Optional[dict]:
         b = self._before.get("cloud")
         if b is None:
             return None
+        # a cloud the forecast saw coming changes nothing in the plan: true, but not a headline
+        promised = next((s.solar_kw for s in plan.slots if s.start <= d.time < s.start + timedelta(minutes=15)), None)
+        surprise = promised is None or d.solar_kw < (1 - CLOUD_DROP) * promised
         effects, hl = [], ["sun"]
         if b.ev_charge_kw > EPS and d.ev_charge_kw <= EPS:
             effects.append("CHARGING PAUSES"); hl += ["car", "ev_bar"]
@@ -347,7 +411,8 @@ class StoryTeller:
         drop = 1 - d.solar_kw / max(b.solar_kw, 1e-6)
         return _ev("cloud", ("sun", "A CLOUD", self._kw(d.solar_kw)), ("house", " / ".join(effects[:2]), ""),
                    f"sun {self._kw(b.solar_kw)} → {self._kw(d.solar_kw)} ({drop:.0%} less) · car "
-                   f"{self._kw(b.ev_charge_kw)} → {self._kw(d.ev_charge_kw)} · nothing here is urgent", hl)
+                   f"{self._kw(b.ev_charge_kw)} → {self._kw(d.ev_charge_kw)} · nothing here is urgent", hl,
+                   severity="story" if surprise else "info")
 
     def _buy_story(self, d: Decision, plan: Plan) -> dict:
         cfg, ev = self.cfg, self.cfg.ev

@@ -86,13 +86,15 @@ def _hm(t: datetime, now: datetime, lang: str) -> str:
     return f"{t:%a %H:%M}"
 
 
-def windows(plan: Plan, now: datetime, until_h: float = 24,
-            cheap_only: bool = True) -> dict[str, list[tuple[datetime, datetime]]]:
+def windows(plan: Plan, now: datetime, until_h: float = 24, cheap_only: bool = True,
+            sky: bool = False) -> dict[str, list[tuple[datetime, datetime]]]:
     """Sunny (spare sun) and pricey stretches in the next hours, each at least 30 minutes long.
-    cheap_only: "sunny & cheap" for the timeline, never inside a pricey hour; False = any spare sun."""
+    cheap_only: "sunny & cheap" for the timeline, never inside a pricey hour; False = any spare sun.
+    sky: when the sun is out, so the machines the plan itself put into the sun don't count against it."""
     end = now + timedelta(hours=until_h)
     out: dict[str, list[tuple[datetime, datetime]]] = {"sunny": [], "pricey": []}
-    tests = {"sunny": lambda s: s.net_kw > 0.5 and (not cheap_only or s.buy < plan.expensive_price),
+    tests = {"sunny": lambda s: s.net_kw + (s.machines_kw if sky else 0.0) > 0.5
+                                and (not cheap_only or s.buy < plan.expensive_price),
              "pricey": lambda s: s.buy >= plan.expensive_price}
     for kind, test in tests.items():
         run: Optional[list[Slot]] = None
@@ -152,18 +154,21 @@ def today_items(cfg: Config, plan: Plan, now: datetime, lang: Optional[str] = No
                                f"smarte://today/{name.lower()}"))
 
     w = windows(plan, now)
-    for a, b in w["sunny"][:1]:
+    # a stretch that already began says "until …", so its text stays the same until it ends
+    span = lambda a, b: ((f"Bis {b:%H:%M}" if de else f"Until {b:%H:%M}") if a <= now else f"{a:%H:%M}–{b:%H:%M}")
+    today = lambda spans: [(a, b) for a, b in spans if a.date() == now.date()][:1]   # tomorrow's can wait until tomorrow
+    for a, b in today(w["sunny"]):
         items.append(TodayItem("sunny", "Sonnig & günstig" if de else "Sunny & cheap",
-                               f"{a:%H:%M}–{b:%H:%M}: " + ("gute Zeit für alles, was Strom braucht" if de
-                                                          else "a good time for anything that needs power"),
+                               span(a, b) + ": " + ("gute Zeit für alles, was Strom braucht" if de
+                                                    else "a good time for anything that needs power"),
                                "sun", a, "info"))
-    for a, b in w["pricey"][:1]:
+    for a, b in today(w["pricey"]):
         car = (cfg.ev and cfg.ev.bidirectional and plan.discharge_threshold < math.inf
                and any(s.car_home and s.buy >= plan.discharge_threshold for s in plan.slots if a <= s.start < b))
         sub = ("Dein Auto versorgt das Haus" if de else "Your car powers the house") if car else \
               ("Wir kaufen dann so wenig wie möglich" if de else "We buy as little as we can then")
-        items.append(TodayItem("pricey", f"Teure Stunden {a:%H:%M}–{b:%H:%M}" if de else f"Pricey hours {a:%H:%M}–{b:%H:%M}",
-                               sub, "price", a, "info"))
+        when = (span(a, b)[0].lower() + span(a, b)[1:]) if a <= now else span(a, b)
+        items.append(TodayItem("pricey", f"Teure Stunden {when}" if de else f"Pricey hours {when}", sub, "price", a, "info"))
     items.sort(key=lambda i: (i.time, i.id))
     return items
 
@@ -172,12 +177,13 @@ def morning_text(cfg: Config, plan: Plan, now: datetime, lang: Optional[str] = N
     """One short morning message (§6.5 `morning_plan`)."""
     lang = lang or default_lang(cfg)
     de = lang == "de"
-    w = windows(plan, now, cheap_only=False)
+    w = windows(plan, now, cheap_only=False, sky=True)
     if not w["sunny"]:
         head = "Wenig Sonne heute." if de else "Little sun today."
     elif w["sunny"][0][0] > now + timedelta(hours=1):
-        # the first stretch of sun that lasts at least an hour (a short gap in the clouds doesn't count)
-        t = next((a for a, b in w["sunny"] if b - a >= timedelta(hours=1)), w["sunny"][0][0])
+        # the first stretch of sun that lasts more than an hour (a gap in the clouds doesn't count, and a forecast
+        # that comes in whole hours would otherwise make one sunny hour "the sun is coming")
+        t = next((a for a, b in w["sunny"] if b - a > timedelta(hours=1)), w["sunny"][0][0])
         head = f"Bewölkt, Sonne ab {t:%H:%M}." if de else f"Cloudy, sun from {t:%H:%M}."
     else:
         head = "Sonniger Tag." if de else "Sunny today."

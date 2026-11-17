@@ -1,7 +1,9 @@
-"""The running demo: one scripted day, the engine stepping in a background thread, and the controls.
+"""The running house: a scripted demo day or the live house, the engine stepping in a background thread, and the controls.
 
-Only the world is simulated (docs/SPEC.md §8.4): controls change inputs (sun, people, temperature, prices, the clock),
-never what the engine decides.
+Demo days: only the world is simulated (docs/SPEC.md §8.4). Controls change inputs (sun, people, temperature, prices, the
+clock), never what the engine decides.
+Live: nothing is simulated. The clock is the real one, the forecast comes from Open-Meteo, the prices from the exchange
+(aWATTar), and the photo sensor on the Arduino (A0) is the sun. Without a board the forecast stands in for the sensor.
 """
 from __future__ import annotations
 
@@ -13,25 +15,57 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
-from smarte.arduino import SerialLink, SimulatedLink, find_arduino
-from smarte.clock import DemoClock, elapsed
-from smarte.config import hhmm_to_time
+import yaml
+
+from smarte.arduino import CALIBRATION, SerialLink, SimulatedLink, apply_calibration, find_arduino
+from smarte.clock import DemoClock, RealClock, elapsed
+from smarte.config import hhmm_to_time, load_config
+from smarte.prices import PriceBook
 from smarte.runner import Runner
 from smarte.scenario import Scenario, load_scenario
 from smarte.story import StoryEvent
+from smarte.weather import SolarForecast
 
 log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
-SCENARIOS = {
-    "sunny": {"file": ROOT / "demo/scenarios/demo-day-de.yaml", "title": "Sunny Saturday",
+SCENARIO_DIR = ROOT / "demo/scenarios"
+LIVE = "live"
+SCENARIOS = {       # the two scripted days and the live house; imported days are added by scenarios()
+    "sunny": {"file": SCENARIO_DIR / "demo-day-de.yaml", "title": "Sunny Saturday",
               "subtitle": "a cloud at 11, negative prices at noon, out 13–16"},
-    "cloudy": {"file": ROOT / "demo/scenarios/demo-day-de-cloudy.yaml", "title": "Cloudy Saturday",
-               "subtitle": "grey until 13:30, a short sunny gap at 9:30"},
+    "cloudy": {"file": SCENARIO_DIR / "demo-day-de-cloudy.yaml", "title": "Cloudy Saturday",
+               "subtitle": "sun forecast for 12, but the clouds stay until 14"},
+    LIVE: {"file": None, "title": "Live", "subtitle": "real time, real weather forecast and prices, the photo sensor is the sun"},
 }
+_titles: dict = {}  # scenario file -> (changed at, title, subtitle)
+
+
+def scenarios(folder: Optional[Path] = None) -> dict:
+    """Every day that can be started: the scripted days, then the days imported from a day sheet
+    (`python -m smarte import-day`: a scenario file with a title in demo/scenarios), then the live house."""
+    out = {k: v for k, v in SCENARIOS.items() if k != LIVE}
+    built_in = {v["file"] for v in out.values()}
+    for path in sorted((folder or SCENARIO_DIR).glob("*.yaml")):
+        if path in built_in:
+            continue
+        changed = path.stat().st_mtime
+        if _titles.get(path, (None,))[0] != changed:
+            try:
+                raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            except (OSError, yaml.YAMLError):
+                raw = {}
+            _titles[path] = (changed, raw.get("title"), raw.get("subtitle") or "an imported day")
+        _, title, subtitle = _titles[path]
+        if title:
+            out[path.stem] = {"file": path, "title": str(title), "subtitle": str(subtitle)}
+    out[LIVE] = SCENARIOS[LIVE]
+    return out
+LIVE_CONFIG = ROOT / "engine/config/germany.yaml"
 TICK_S = 0.25                 # real seconds between decisions
 SPEEDS = (0.5, 1, 2, 4)       # × the scenario's own speed
 INJECT = ("cloud", "sun", "someone_home", "someone_leaves", "heatwave", "cold_snap", "price_spike")
+REAL_TIME = "the live house runs in real time on the real world: nothing to pause, skip or script. Start a demo day for that."
 
 
 def _minutes(hhmm: str) -> int:
@@ -48,9 +82,16 @@ class Status:
 
 class DemoSession:
     def __init__(self, port: Optional[str] = None, day_seconds: Optional[float] = None,
-                 on_story: Optional[Callable[[StoryEvent], None]] = None, autostep: bool = True):
-        """port: None = simulated Arduino, "auto" = find one, or a device path. autostep=False: tests call tick()."""
+                 on_story: Optional[Callable[[StoryEvent], None]] = None, autostep: bool = True,
+                 live_config: Optional[Path] = None, live_offline: bool = False, calibration: Optional[Path] = None,
+                 scenario_dir: Optional[Path] = None):
+        """port: None = simulated Arduino, "auto" = find one, or a device path. autostep=False: tests call tick().
+        live_config: the home for live mode (default Germany). live_offline: live mode without downloads (tests).
+        calibration: the photo sensor's dark/bright readings from `smarte hwtest` (default .cache/sensor_calibration.json)."""
         self.port_arg, self.day_seconds, self.on_story, self.autostep = port, day_seconds, on_story, autostep
+        self.live_config, self.live_offline = Path(live_config or LIVE_CONFIG), live_offline
+        self.scenario_dir = Path(scenario_dir) if scenario_dir else SCENARIO_DIR     # where imported days are looked for
+        self.calibration = Path(calibration) if calibration else (CALIBRATION if CALIBRATION.exists() else ROOT / CALIBRATION)
         self.lock = threading.RLock()
         self.status = Status()
         self.runner: Optional[Runner] = None
@@ -65,7 +106,7 @@ class DemoSession:
         self._base_speed = 1.0
 
     # ----- the Arduino (kept open across days) -----
-    def _link(self, sc: Scenario):
+    def _link(self, cfg):
         if self.port_arg:
             if self._serial is None:
                 port = find_arduino() if self.port_arg == "auto" else self.port_arg
@@ -79,9 +120,14 @@ class DemoSession:
                     self.link_error = "no Arduino on USB"
             if self._serial is not None:
                 self._serial._prev = None       # a new day: send everything again
+                # the photo sensor's own dark and bright readings, measured by `smarte hwtest`
+                apply_calibration(cfg, self.calibration)
                 return self._serial
-        cfg = sc.cfg
         return SimulatedLink(self._fc, cfg.sensor.dark_raw, cfg.sensor.bright_raw, cfg.solar.peak_kw, clouds=False)
+
+    @property
+    def live(self) -> bool:
+        return self.status.scenario == LIVE
 
     @property
     def board(self) -> str:
@@ -91,24 +137,31 @@ class DemoSession:
 
     # ----- running a day -----
     def start(self, key: str = "sunny") -> None:
-        if key not in SCENARIOS:
-            raise ValueError(f"unknown day {key!r}; known: {', '.join(SCENARIOS)}")
+        days = scenarios(self.scenario_dir)
+        if key not in days:
+            raise ValueError(f"unknown day {key!r}; known: {', '.join(days)}")
         self.stop_thread()
         with self.lock:
-            sc = load_scenario(SCENARIOS[key]["file"])
+            if key == LIVE:                     # the real world: real clock, real forecast and prices, the sensor is the sun
+                sc, cfg = None, load_config(self.live_config)
+                self._fc, pb = SolarForecast(cfg, offline=self.live_offline), PriceBook(cfg, offline=self.live_offline)
+                clock, sun_mode = RealClock(cfg.home.tz), "sensor"
+                self._base_speed, self._end = 1.0, None
+            else:
+                sc = load_scenario(days[key]["file"])
+                cfg = sc.cfg
+                self._fc, pb = sc.forecast(), sc.prices()
+                spd = self.day_seconds or sc.seconds_per_day
+                self._base_speed = 86400.0 / spd
+                clock, sun_mode = DemoClock(cfg.home.tz, sc.start, seconds_per_day=spd, manual=not self.autostep), "blend"
+                self._end = datetime.combine(sc.start.date() + timedelta(days=1), hhmm_to_time("00:00"), tzinfo=cfg.home.tz)
             self.scenario = sc
-            self._fc, pb = sc.forecast(), sc.prices()
-            spd = self.day_seconds or sc.seconds_per_day
-            self._base_speed = 86400.0 / spd
-            clock = DemoClock(sc.cfg.home.tz, sc.start, seconds_per_day=spd, manual=not self.autostep)
-            link = self._link(sc)
-            self.runner = Runner(sc.cfg, clock, self._fc, pb, link, tick_real_s=TICK_S, printer=lambda s: None,
-                                 sun_mode="blend")
+            link = self._link(cfg)
+            self.runner = Runner(cfg, clock, self._fc, pb, link, tick_real_s=TICK_S, printer=lambda s: None,
+                                 sun_mode=sun_mode)
             self.runner.on_story = self._story
-            self.runner.refresh_data(sc.start, force=True)
+            self.runner.refresh_data(clock.now(), force=True)
             self.stories = []
-            self._end = datetime.combine(sc.start.date() + timedelta(days=1), hhmm_to_time("00:00"),
-                                         tzinfo=sc.cfg.home.tz)
             self.status = Status("playing", key, 1.0)
             self.runner.step()
             self.version += 1
@@ -138,7 +191,7 @@ class DemoSession:
             r = self.runner
             if r is None or self.status.state != "playing":
                 return
-            if r.clock.now() >= self._end:
+            if self._end is not None and r.clock.now() >= self._end:
                 self._finish()
                 return
             r.step()
@@ -150,6 +203,8 @@ class DemoSession:
             r = self.runner
             if r is None:
                 return
+            if self.live:
+                raise ValueError(REAL_TIME)
             target = r.clock.now() + timedelta(minutes=minutes)
             while r.clock.now() < min(target, self._end):
                 r.clock.advance(60)
@@ -187,6 +242,8 @@ class DemoSession:
             r = self.runner
             if r is None:
                 raise ValueError("no day is running — start one first")
+            if self.live:
+                raise ValueError(REAL_TIME)
             if action == "pause":
                 r.clock.set_speed(0)
                 if self.status.state == "playing":

@@ -156,6 +156,7 @@ def synthetic_forecast(cfg: Config, start: datetime, hours: int = 48,
 
 class SolarForecast:
     """Keeps the latest forecast; refreshes from Open-Meteo, falls back to synthetic data."""
+    local = False               # True: refresh() downloads nothing (a scripted weather service)
 
     def __init__(self, cfg: Config, offline: bool = False, cache_dir: Path | None = None,
                  replay_day: Optional[date] = None):

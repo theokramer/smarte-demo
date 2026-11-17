@@ -14,11 +14,13 @@ Protocol (one text line per message, 115200 baud):
 """
 from __future__ import annotations
 
+import json
 import logging
 import random
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 
 from .controller import Outputs
 
@@ -71,6 +73,19 @@ def sensor_to_kw(raw: float, dark: int, bright: int, peak_kw: float) -> float:
         return 0.0                       # works both ways: some sensors read LOWER when brighter
     x = (raw - dark) / (bright - dark)
     return round(max(0.0, min(1.0, x)) * peak_kw, 3)
+
+
+CALIBRATION = Path(".cache") / "sensor_calibration.json"    # written by `smarte hwtest`
+
+
+def apply_calibration(cfg, path: Path | None = None) -> bool:
+    """Use the photo sensor range measured by `smarte hwtest` (covered = dark, room light = bright). True if found."""
+    try:
+        c = json.loads((path or CALIBRATION).read_text())
+        cfg.sensor.dark_raw, cfg.sensor.bright_raw = int(c["dark_raw"]), int(c["bright_raw"])
+        return True
+    except (OSError, KeyError, ValueError):
+        return False
 
 
 def calibration_range(readings: list[float]) -> tuple[int, int]:

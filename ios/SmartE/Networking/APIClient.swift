@@ -54,6 +54,23 @@ final class APIClient {
         let _: OK = try await send("POST", "/v1/push-tokens", body: ["token": token, "platform": "ios"])
     }
 
+    /// Saves setup to the existing demo home. The live demo continues to use its scenario's inputs.
+    func savePreferences(_ p: HomePreferences) async throws {
+        struct Saved: Decodable {}
+        let _: Saved = try await send("PUT", "/v1/homes/\(homeID)/solar", body: ["panels": p.panels, "kw": Double(p.panels) * 0.4, "direction": p.direction])
+        let _: Saved = try await send("PUT", "/v1/homes/\(homeID)/solar/install-date", body: ["install_date": p.installDate])
+        let _: Saved = try await send("PUT", "/v1/homes/\(homeID)/tariff/price-type", body: ["price_type": p.priceType])
+        let appliances: [[String: Any]] = p.orderedAppliances.map { kind in
+            var details: [String: Any] = [:]
+            if kind == "ev" { details = ["model": p.carModel, "bidirectional": p.bidirectional] }
+            if kind == "battery" { details = ["model": p.batteryModel] }
+            return ["kind": kind, "start": p.smart.contains(kind) ? "smart" : "manual", "details": details]
+        }
+        let _: Saved = try await send("PUT", "/v1/homes/\(homeID)/appliances", body: ["appliances": appliances])
+        let _: Saved = try await send("PUT", "/v1/homes/\(homeID)/routine", body: ["pattern": p.routine, "leave": p.leave, "back": p.back, "quiet_hours": p.quietStart + "-" + p.quietEnd])
+        let _: Saved = try await send("PUT", "/v1/homes/\(homeID)/notifications", body: ["morning_plan": p.morning, "enabled": p.notifications ? ["morning_plan", "start_now"] : []])
+    }
+
     // MARK: - plumbing
 
     private func get<T: Decodable>(_ path: String) async throws -> T { try await send("GET", path) }

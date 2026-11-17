@@ -12,7 +12,7 @@ from smarte.house import is_dark
 from smarte.today import cents, default_lang, money, today_items, windows
 from smarte.weather import sun_elevation_deg
 
-from .session import SCENARIOS, DemoSession
+from .session import DemoSession, scenarios as all_scenarios
 
 
 def _r(x: float, n: int = 2) -> float:
@@ -64,11 +64,27 @@ def flows(d) -> dict:
             "grid_to_car": _r(max(0.0, d.ev_charge_kw - to_car))}
 
 
+def now_line(d) -> dict:
+    """What the house does with its power right now, as cause and effect (from the decision, no numbers)."""
+    sun = d.solar_kw > 0.3
+    if d.ev_discharge_kw > EPS:
+        return {"cause": "POWER IS PRICEY NOW" if not sun else "NOT ENOUGH SUN", "effect": "THE CAR POWERS THE HOUSE", "kind": "price"}
+    if d.grid_import_kw > EPS:
+        return {"cause": "NOT ENOUGH SUN" if sun else "NO SUN", "effect": "WE BUY FROM THE GRID", "kind": "price"}
+    if d.ev_charge_kw > EPS:
+        return {"cause": "THE SUN IS SHINING", "effect": "SPARE SUN GOES INTO THE CAR", "kind": "sun"}
+    if d.curtailed_kw > EPS:
+        return {"cause": "SELLING WOULD COST MONEY", "effect": "THE PANELS ARE TURNED DOWN", "kind": "price"}
+    if d.grid_export_kw > EPS:
+        return {"cause": "THE SUN IS SHINING", "effect": "WE USE IT AND SELL WHAT'S LEFT", "kind": "sun"}
+    return {"cause": "THE HOUSE RUNS ON ITS OWN POWER", "effect": "", "kind": "home"}
+
+
 def frame(s: DemoSession) -> dict:
     """The LiveFrame: everything that changes every simulated minute."""
     r = s.runner
     if r is None or r.last_decision is None:
-        return {"state": s.status.state, "board": s.board, "scenarios": scenarios()}
+        return {"state": s.status.state, "board": s.board, "scenarios": scenarios(s)}
     d, cfg, st = r.last_decision, r.cfg, r.state
     o = d.outputs
     t = r.compare.today
@@ -88,6 +104,11 @@ def frame(s: DemoSession) -> dict:
     return {
         "t": d.time.isoformat(timespec="minutes"), "clock": d.time.strftime("%a %H:%M"),
         "state": s.status.state, "scenario": s.status.scenario, "speed": s.status.speed,
+        "mode": "live" if s.live else "demo",
+        # where the numbers come from (live: the real services; a demo day: the script)
+        "sources": {"weather": r.forecast.source, "prices": r.prices.spot_source if r.prices.needs_spot else "tariff",
+                    "sun": r.sun_source, "place": cfg.home.name,
+                    "sensor_raw": None if getattr(r.link, "raw", None) is None else round(r.link.raw)},
         "chapter": s.chapter_now(), "chapters": s.chapters(),
         "phase": phase(cfg, d.time), "sun_position": _r(pos, 3),
         "sunrise": rise.strftime("%H:%M") if rise else None, "sunset": set_.strftime("%H:%M") if set_ else None,
@@ -106,60 +127,82 @@ def frame(s: DemoSession) -> dict:
         "leds": {str(k): v for k, v in o.leds.items()}, "motor": o.motor, "ev_level": o.ev_level, "grid": o.grid,
         "light": o.light, "board": s.board,
         "overrides": {"home": r.home_override, "temp": r.temp_override, "buy": r.prices.buy_override},
-        "reason": d.reason,
+        "reason": d.reason, "now": now_line(d),
         "story_count": len(s.stories),
     }
 
 
-def scenarios() -> list[dict]:
-    return [{"id": k, "title": v["title"], "subtitle": v["subtitle"]} for k, v in SCENARIOS.items()]
+def scenarios(s: Optional[DemoSession] = None) -> list[dict]:
+    days = all_scenarios(s.scenario_dir if s else None)
+    return [{"id": k, "title": v["title"], "subtitle": v["subtitle"]} for k, v in days.items()]
 
 
 # ---------- Today ----------
 
-def _headline(cfg, d, plan, lang: str) -> tuple[str, list[str]]:
+def _headline(cfg, d, plan, lang: str, buying: bool = False) -> tuple[str, list[str]]:
+    """One calm line for the top of Today. It follows the big things of the day (a machine runs, the sun comes, power is
+    pricey), not every flicker of the grid, so it changes a handful of times a day.
+    buying: the house has been buying from the grid for a while (not just this minute)."""
     de = lang == "de"
     running = [a.name for a in cfg.appliances if d.devices.get(a.name, "").startswith("running")]
-    w = windows(plan, d.time, cheap_only=False)
+    w = windows(plan, d.time, cheap_only=False, sky=True)
     pricey = next(((a, b) for a, b in w["pricey"] if a <= d.time < b), None)
+    # the next stretch of sun that lasts more than an hour (a gap in the clouds doesn't count), today only
+    sun = next(((a, b) for a, b in w["sunny"] if b - a > timedelta(hours=1) and a.date() == d.time.date()), None)
     sub: list[str] = []
-    if pricey:
+    if running:
+        on_sun = d.outputs.light != "R" and d.solar_kw > 0.5
+        head = ("Läuft mit Sonnenstrom" if de else "Running on sunshine") if on_sun else \
+               (f"{_machine(running[0], lang)} läuft" if de else f"The {_machine(running[0], lang)} is running")
+        for name in running:
+            j = d.devices[name].split("done ")[-1]
+            sub.append(f"{_machine(name, lang)} fertig um {j}" if de else f"{name} done at {j}")
+    elif sun and d.time.hour < 10 and not (sun[0] <= d.time and pricey is None):
+        head = _weather_line(cfg, sun[0], de)                # the morning: what kind of day it will be
+    elif pricey:
         head = f"Teure Stunden bis {pricey[1]:%H:%M}" if de else f"Pricey hours until {pricey[1]:%H:%M}"
-        if d.ev_discharge_kw > EPS:
+        if cfg.ev and cfg.ev.bidirectional and d.car_home and d.buy >= plan.discharge_threshold:
             sub.append("Dein Auto versorgt das Haus" if de else "Your car is powering your home")
-    elif d.outputs.light == "R":
-        head = "Gerade kommt Strom aus dem Netz" if de else "Power comes from the grid right now"
-        if w["sunny"]:
-            a = w["sunny"][0][0]
-            sub.append(f"Sonne ab {a:%H:%M}" if de else f"Sun from {a:%H:%M}")
-    elif running:
-        head = "Läuft mit Sonnenstrom" if de else "Running on sunshine"
-    elif d.solar_kw > d.house_kw + 0.5:
+    elif sun and sun[0] <= d.time:
         head = "Gute Zeit, Dinge laufen zu lassen" if de else "Great time to run things"
+    elif sun:
+        head = f"Bewölkt, Sonne ab {sun[0]:%H:%M}" if de else f"Cloudy, sun from {sun[0]:%H:%M}"
+    elif buying:
+        head = "Gerade kommt Strom aus dem Netz" if de else "Power comes from the grid right now"
     else:
         head = "Dein Haus läuft mit eigenem Strom" if de else "Your home runs on its own power"
-    if d.time.hour < 10 and w["sunny"] and not pricey:
-        a = next((a for a, b in w["sunny"] if b - a >= timedelta(hours=1)), w["sunny"][0][0])
-        if a > d.time + timedelta(hours=1):
-            head = f"Bewölkt, Sonne ab {a:%H:%M}" if de else f"Cloudy, sun from {a:%H:%M}"
-        elif d.outputs.light != "R":
-            head = "Sonniger Tag" if de else "Sunny day ahead"
-    for name in running:
-        j = d.devices[name].split("done ")[-1]
-        sub.append(f"{name} fertig um {j}" if de else f"{name} done at {j}")
     return head, sub
+
+
+def _machine(name: str, lang: str) -> str:
+    from smarte.today import NAMES
+    return NAMES.get(lang, {}).get(name, name.lower() if lang == "en" else name)
+
+
+def _weather_line(cfg, sun_from: datetime, de: bool) -> str:
+    """"Sunny day ahead", or "Cloudy, sun from 12:00" when the sun only gets through hours after sunrise."""
+    rise, _ = daylight(cfg, sun_from)
+    if rise is not None and sun_from > rise + timedelta(hours=4):
+        return f"Bewölkt, Sonne ab {sun_from:%H:%M}" if de else f"Cloudy, sun from {sun_from:%H:%M}"
+    return "Sonniger Tag" if de else "Sunny day ahead"
+
+
+def _buying_for_a_while(r) -> bool:
+    """Bought from the grid at each of the last three status points (about 45 minutes of a demo day)."""
+    last = r.history[-3:]
+    return len(last) == 3 and all(h["grid"] > EPS for h in last)
 
 
 def today(s: DemoSession, lang: Optional[str] = None) -> dict:
     r = s.runner
     if r is None or r.last_decision is None or r.plan is None:
-        return {"ready": False, "state": s.status.state, "scenarios": scenarios()}
+        return {"ready": False, "state": s.status.state, "scenarios": scenarios(s)}
     d, cfg, plan = r.last_decision, r.cfg, r.plan
     lang = lang or default_lang(cfg)
     running = {n: j.end for n, j in r.state.jobs.items() if j.state == "running"}
     items = today_items(cfg, plan, d.time, lang, running)
     w = windows(plan, d.time, until_h=18)
-    head, sub = _headline(cfg, d, plan, lang)
+    head, sub = _headline(cfg, d, plan, lang, _buying_for_a_while(r))
     t = r.compare.today
     spans = sorted(((a, b, k) for k in ("sunny", "pricey") for a, b in w[k]), key=lambda x: x[0])
     segments = [{"kind": k, "start": a.strftime("%H:%M"), "end": b.strftime("%H:%M"),

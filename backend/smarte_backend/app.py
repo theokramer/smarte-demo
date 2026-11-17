@@ -22,7 +22,7 @@ from smarte.config import load_config
 from . import views
 from .db import DEMO_HOME_ID, Appliance, DailySavings, Home, PushToken, home_dict, make_db
 from .push import Pusher
-from .session import INJECT, SCENARIOS, DemoSession
+from .session import INJECT, DemoSession
 
 STATIC = Path(__file__).parent / "static"
 ROOT = Path(__file__).resolve().parents[2]
@@ -340,7 +340,7 @@ def create_app(session: Optional[DemoSession] = None, db_url: Optional[str] = No
 
     @app.get("/v1/demo/state")
     def demo_state():
-        return {"frame": views.frame(session), "stories": session.stories[-30:], "scenarios": views.scenarios(),
+        return {"frame": views.frame(session), "stories": session.stories[-30:], "scenarios": views.scenarios(session),
                 "inject": list(INJECT), "push": app.state.pusher.sent[-10:]}
 
     async def stream(ws: WebSocket) -> None:

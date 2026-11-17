@@ -32,6 +32,8 @@ targets:
     info:
       path: SmartE/Resources/Info.plist
       properties:
+        UIAppFonts: [Inter-Regular.ttf, Inter-Medium.ttf, Inter-SemiBold.ttf]
+        UIDesignRequiresCompatibility: true
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         CFBundleURLTypes:

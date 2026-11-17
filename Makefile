@@ -3,7 +3,7 @@ PY      := .venv/bin/python
 SKETCH  := demo/arduino/smarte_house
 BUILD   := demo/wokwi/build
 
-.PHONY: help setup test compile rehearse validate hwtest backend demo ios
+.PHONY: help setup test compile rehearse validate hwtest backend live demo ios
 
 help:
 	@echo "make setup     create .venv, install the engine, install the Arduino core"
@@ -13,6 +13,7 @@ help:
 	@echo "make rehearse  run the demo day headless and print its story"
 	@echo "make hwtest    real Arduino: upload the traffic-light sketch, test LEDs and photo sensor"
 	@echo "make backend   backend + Director on http://localhost:8000 (real Arduino if one is plugged in)"
+	@echo "make live      backend in live mode: real time, real weather and prices, the photo sensor (A0) is the sun"
 	@echo "make ios       build the iOS app, install and open it in the booted Simulator"
 	@echo "make demo      both: backend, then the app (start the day from the app or the Director)"
 
@@ -43,6 +44,9 @@ hwtest:
 
 backend:
 	$(PY) -m smarte_backend --port auto
+
+live:
+	$(PY) -m smarte_backend --port auto --day live
 
 IOS_APP := ios/build/DerivedData/Build/Products/Debug-iphonesimulator/SmartE.app
 ios:

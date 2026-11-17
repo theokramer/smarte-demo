@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import yaml
 
 from smarte.arduino import SimulatedLink
 from smarte.clock import DemoClock
@@ -226,12 +227,73 @@ def test_cloudy_day_washer_ignores_a_short_gap_and_runs_on_the_afternoon_sun():
     r = rehearse(str(CLOUDY))
     hm = lambda s: s.t.strftime("%H:%M")
     starts = [s for s in r.stories if s.kind == "machine_start" and "WASHER" in s.caption]
-    assert [hm(s) for s in starts] == ["13:30"] and starts[0].cause["kind"] == "sun"
+    assert [hm(s) for s in starts] == ["14:00"] and starts[0].cause["kind"] == "sun"
     waits = [s for s in r.stories if s.kind == "machine_waits"]
     assert [hm(s) for s in waits] == [hm(waits[0])] and "09:30" <= hm(waits[0]) < "10:00" and "10:00" in waits[0].detail
     morning = next(s for s in r.stories if s.kind == "morning_plan")
-    assert "sun from 13:30" in morning.detail
+    assert "sun from 12:00" in morning.detail and "4½ hours" in morning.detail     # what the forecast said at 07:30
     assert not [s for s in r.stories if s.kind == "car_sun" and float(s.effect["value"].split()[0]) < 0.5]
+
+
+def test_cloudy_day_a_new_forecast_moves_the_washer():
+    """In the morning the forecast promises sun from 12:00. At 11:00 it says 14:00, and the plan follows."""
+    r = rehearse(str(CLOUDY))
+    moved = [s for s in r.stories if s.kind == "replan"]
+    assert [(f"{s.t:%H:%M}", s.caption) for s in moved] == [
+        ("11:00", "NEW FORECAST: SUN ONLY FROM 14:00 ► THE WASHER WAITS UNTIL 14:00")]
+    st = moved[0]
+    assert st.effect["value"] == "12:00 → 14:00" and st.push == "plan_changed"
+    assert "planned for 12:00" in st.detail and "the dryer follows at 15:30" in st.detail
+    starts = {s.effect["kind"]: f"{s.t:%H:%M}" for s in r.stories if s.kind == "machine_start"}
+    assert starts["washer"] == "14:00" and starts["dryer"] == "15:30"
+
+
+def _cloudy(tmp_path, late):
+    """The cloudy day with a different late cloud (None = the morning forecast was right)."""
+    raw = yaml.safe_load(CLOUDY.read_text(encoding="utf-8"))
+    raw["sun"]["clouds"] = [c for c in raw["sun"]["clouds"] if "forecast_from" not in c] + ([late] if late else [])
+    raw["chapters"] = []
+    p = tmp_path / "cloudy.yaml"
+    p.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return rehearse(str(p))
+
+
+@pytest.mark.parametrize("late, moved_at, washer", [
+    (None, None, "12:00"),                                                                  # no change: as planned
+    ({"at": "12:00", "minutes": 180, "factor": 0.12, "forecast_from": "10:30"}, "10:30", "15:00"),
+    ({"at": "12:00", "minutes": 60, "factor": 0.12, "forecast_from": "11:30"}, "11:30", "13:00"),
+])
+def test_the_new_plan_comes_from_the_forecast_not_from_the_script(tmp_path, late, moved_at, washer):
+    r = _cloudy(tmp_path, late)
+    assert [f"{s.t:%H:%M}" for s in r.stories if s.kind == "replan"] == ([moved_at] if moved_at else [])
+    start = next(s for s in r.stories if s.kind == "machine_start" and s.effect["kind"] == "washer")
+    assert f"{start.t:%H:%M}" == washer and start.cause["kind"] == "sun"
+
+
+def test_a_cloud_nobody_forecast_makes_the_washer_wait_without_a_new_plan(tmp_path):
+    """The weather service never sees the cloud: the washer still waits for the sun, but no forecast story is told."""
+    r = _cloudy(tmp_path, {"at": "12:00", "minutes": 120, "factor": 0.12})
+    assert not [s for s in r.stories if s.kind == "replan"]
+    start = next(s for s in r.stories if s.kind == "machine_start" and s.effect["kind"] == "washer")
+    assert f"{start.t:%H:%M}" == "14:00" and start.cause["kind"] == "sun"
+
+
+def test_a_plan_that_moves_for_another_reason_is_not_a_forecast_story():
+    r, clock = _runner()
+    d = r.step()
+    teller = StoryTeller(r.cfg)
+    teller.feed(d, r.plan)
+    jp = r.plan.jobs["Washer"]
+    later = dataclasses.replace(r.plan, jobs=dict(r.plan.jobs, Washer=dataclasses.replace(
+        jp, start=jp.start + timedelta(hours=2))))                                         # same forecast, new time
+    d2 = dataclasses.replace(d, time=d.time + timedelta(minutes=1), started={})
+    assert not [s for s in teller.feed(d2, later) if s.kind == "replan"]
+    grey = dataclasses.replace(later, slots=[dataclasses.replace(s, solar_kw=0.1 * s.solar_kw) for s in later.slots],
+                               jobs=dict(later.jobs, Washer=dataclasses.replace(jp, start=jp.start + timedelta(hours=4),
+                                                                                sunny=False)))
+    d3 = dataclasses.replace(d, time=d.time + timedelta(minutes=2), started={})
+    told = [s for s in teller.feed(d3, grey) if s.kind == "replan"]
+    assert len(told) == 1 and "THE CLOUDS STAY" in told[0].caption and "THE WASHER MOVES TO" in told[0].caption
 
 
 def test_forecast_clouds_are_in_the_forecast_and_surprises_are_not(tmp_path):
@@ -243,6 +305,42 @@ def test_forecast_clouds_are_in_the_forecast_and_surprises_are_not(tmp_path):
     fc2 = sc2.forecast()
     t2 = sc2.start.replace(hour=11, minute=10)
     assert fc2.actual_solar_kw(t2) < 0.5 * fc2.solar_kw(t2)
+
+
+def test_the_weather_service_sees_a_cloud_only_from_forecast_from():
+    sc = load_scenario(CLOUDY)
+    fc = sc.forecast()
+    noon = sc.start.replace(hour=12, minute=30)
+    assert fc.solar_kw(noon) > 4.0 and fc.actual_solar_kw(noon) < 1.0   # asked at 05:30: it promises sun at 12:30
+    fc.refresh(sc.start.replace(hour=10, minute=59))
+    assert fc.solar_kw(noon) > 4.0
+    fc.refresh(sc.start.replace(hour=11))                                # asked at 11:00: now it knows
+    assert fc.solar_kw(noon) == fc.actual_solar_kw(noon) < 1.0
+    assert fc.solar_kw(sc.start.replace(hour=14, minute=30)) > 4.0
+
+
+class _Counting(SolarForecast):
+    def __init__(self, cfg, local):
+        super().__init__(cfg, offline=True)
+        self.local, self.asked = local, 0
+
+    def refresh(self, now):
+        self.asked += 1
+        super().refresh(now)
+
+
+@pytest.mark.parametrize("local, asked", [(True, 5), (False, 1)])
+def test_forecast_is_fetched_again_by_the_house_clock(local, asked):
+    """Two hours of a fast demo day: a scripted source is asked every 30 minutes, a download only once."""
+    sc = load_scenario(DAY)
+    fc = _Counting(sc.cfg, local)
+    clock = DemoClock(sc.cfg.home.tz, sc.start, manual=True)
+    r = Runner(sc.cfg, clock, fc, sc.prices(), SimulatedLink(fc, 40, 900, sc.cfg.solar.peak_kw, clouds=False),
+               tick_real_s=0, printer=lambda s: None, sun_mode="script")
+    for _ in range(121):
+        r.step()
+        clock.advance(60)
+    assert fc.asked == asked
 
 
 def test_times_read_naturally_tomorrow():

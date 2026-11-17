@@ -1,170 +1,93 @@
 import SwiftUI
 
-/// The "living house": sky by time of day, the sun (or moon) on its arc, the house with lit rooms, and chips for what
-/// is happening right now. No kW anywhere (docs/SPEC.md §4.4).
+/// The original Figma artwork, with live labels above it. Its crop is shared by all three tabs.
 struct HouseHero: View {
     let frame: LiveFrame
-    let phase: String?
+    var phase: String? = nil
+    var caption: String? = nil
+    var savings: [String] = []
+    private var evening: Bool { phase == "evening" || phase == "night" }
+    private var morning: Bool { phase == "morning" }
 
     var body: some View {
         GeometryReader { geo in
-            let w = geo.size.width, h = geo.size.height
+            let scale = geo.size.width / 402
             ZStack(alignment: .topLeading) {
-                LinearGradient(colors: Theme.sky(phase), startPoint: .top, endPoint: .bottom)
-                sun(w: w, h: h)
-                house(w: w, h: h)
-                    .position(x: w / 2, y: h * 0.68)
-                chips                                    // below the status bar and the clock / Demo bar
-                    .padding(.horizontal, Theme.pad)
-                    .padding(.top, 108)
-            }
-        }
-        .animation(.easeInOut(duration: 0.6), value: frame.sun_position)
-        .animation(.easeInOut(duration: 0.6), value: phase)
-    }
-
-    private var isNight: Bool { phase == "night" }
-
-    private func sun(w: CGFloat, h: CGFloat) -> some View {
-        let p = frame.sun_position ?? 0.5
-        let x = 40 + p * (w - 80)
-        let y = h * 0.6 - sin(p * .pi) * h * 0.3
-        let strength = min(1, (frame.sun_kw ?? 0) / max(1, (frame.sun_peak_kw ?? 6) * 0.6))
-        return ZStack {
-            Circle()
-                .fill(isNight ? Color.white.opacity(0.85) : Theme.sun)
-                .frame(width: 46, height: 46)
-                .shadow(color: Theme.sun.opacity(isNight ? 0 : 0.6 * strength), radius: 18)
-                .opacity(isNight ? 1 : 0.35 + 0.65 * strength)
-            if frame.cloud == true || (!isNight && strength < 0.25 && p > 0.12 && p < 0.88) {
-                Image(systemName: "cloud.fill")
-                    .font(.system(size: 44))
-                    .foregroundStyle(.white.opacity(0.95))
-                    .offset(x: 18, y: 8)
-                    .transition(.opacity)
-            }
-        }
-        .position(x: x, y: y)
-    }
-
-    private func house(w: CGFloat, h: CGFloat) -> some View {
-        let width = min(w * 0.66, 300)
-        let lit = (frame.leds ?? [:])
-        return VStack(spacing: 0) {
-            Triangle()
-                .fill(Theme.terra)
-                .frame(width: width * 1.12, height: width * 0.36)
-                .overlay(alignment: .bottomLeading) {
-                    Parallelogram()
-                        .fill(Color(hex: 0x2F4A6B).opacity(0.9))
-                        .frame(width: width * 0.42, height: width * 0.12)
-                        .offset(x: width * 0.2, y: -width * 0.06)
-                }
-            ZStack {
-                Rectangle().fill(.white)
-                HStack(spacing: width * 0.05) {
-                    ForEach(1...3, id: \.self) { i in
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(lit[String(i)] == true ? Theme.sunLight : Color(hex: 0xE9ECEF))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.line))
-                            .frame(width: width * 0.22, height: width * 0.2)
+                Color(hex: 0xF2EBDB)
+                Image("86-408-imgHouse").resizable().scaledToFill()
+                    .frame(width: geo.size.width, height: 469 * scale).clipped().offset(y: 24 * scale)
+                LinearGradient(stops: evening ? [
+                    .init(color: Color(hex: 0x8C80AD), location: 0),
+                    .init(color: Color(hex: 0xF5D1BD), location: 0.55),
+                    .init(color: Color(hex: 0xE5D9D9), location: 1)
+                ] : [
+                    .init(color: Color(hex: morning ? 0xB9CCD7 : 0xFFE59E), location: 0),
+                    .init(color: .white, location: 0.7)
+                ], startPoint: .top, endPoint: .bottom)
+                .frame(height: 470 * scale).blendMode(.multiply)
+                let x: CGFloat = evening ? 350 : morning ? 65 : 215
+                let y: CGFloat = evening || morning ? 95 : 70
+                DesignIcon(name: evening ? "86-594-imgGlow" : "86-408-imgGlow", size: 180 * scale)
+                    .position(x: x * scale, y: y * scale)
+                DesignIcon(name: evening ? "86-594-imgMoon" : "86-408-imgSun", size: 50 * scale)
+                    .position(x: x * scale, y: y * scale)
+                if let caption {
+                    bubble(caption, dot: false).position(x: geo.size.width / 2, y: 120 * scale)
+                } else if savings.isEmpty {
+                    if let machine = frame.machines?.first(where: \.running) {
+                        bubble(localizedMachine(machine.name) + " · " + tr("läuft", "running"))
+                            .offset(x: 20 * scale, y: 151 * scale)
+                    }
+                    if let car = frame.car, car.home, ["charging", "powering"].contains(car.mode) {
+                        bubble(car.mode == "charging" ? tr("Auto · lädt", "Car · charging") : tr("Auto versorgt das Haus", "Car · powering your home"))
+                            .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 22)
+                            .offset(y: 280 * scale)
                     }
                 }
-                .offset(y: -width * 0.08)
-                HStack(spacing: 10) {
-                    machine("washer", running: frame.motor ?? 0 > 0)
-                    machine("dryer", running: frame.machines?.first { $0.name == "Dryer" }?.running == true)
-                    Spacer()
-                    Image(systemName: frame.car?.home == false ? "car" : "car.fill")
-                        .font(.system(size: 22))
-                        .foregroundStyle(frame.car?.mode == "charging" ? Theme.green : frame.car?.mode == "powering"
-                                         ? Theme.cold : Theme.muted)
-                        .opacity(frame.car?.home == false ? 0.25 : 1)
+                ForEach(Array(savings.prefix(3).enumerated()), id: \.offset) { index, text in
+                    bubble(text, dot: false, green: true)
+                        .offset(x: [40.0, 150.0, 278.0][index] * scale, y: [150.0, 120.0, 282.0][index] * scale)
                 }
-                .padding(.horizontal, 14)
-                .offset(y: width * 0.14)
-            }
-            .frame(width: width, height: width * 0.56)
-            .overlay(Rectangle().stroke(Theme.line, lineWidth: 2))
-        }
+            }.clipped()
+        }.accessibilityHidden(true)
     }
 
-    private func machine(_ symbol: String, running: Bool) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 22))
-            .foregroundStyle(running ? Theme.green : Theme.muted.opacity(0.6))
-            .symbolEffect(.pulse, isActive: running)
-    }
-
-    @ViewBuilder private var chips: some View {
-        let running = (frame.machines ?? []).filter(\.running)
-        VStack(alignment: .leading, spacing: 8) {
-            if let light = frame.light {
-                chip(light == "R" ? "bolt.fill" : "sun.max.fill",
-                     light == "R" ? String(localized: "Strom aus dem Netz") : String(localized: "Eigener Strom"),
-                     tint: light == "R" ? Theme.terra : Theme.green)
-            }
-            ForEach(running) { m in
-                chip(Theme.symbol(m.name.lowercased()), tr("\(localizedMachine(m.name)) · fertig \(m.done_at ?? "")",
-                                               "\(localizedMachine(m.name)) · done \(m.done_at ?? "")"),
-                     tint: Theme.green)
-            }
-            if let car = frame.car, car.home, car.mode == "charging" || car.mode == "powering" {
-                chip("car.fill", car.mode == "charging"
-                     ? tr("Auto lädt · \(Int(car.soc * 100)) %", "Car charging · \(Int(car.soc * 100)) %")
-                     : String(localized: "Auto versorgt das Haus"), tint: Theme.cold)
-            }
-        }
-    }
-
-    private func chip(_ symbol: String, _ text: String, tint: Color) -> some View {
-        Label(text, systemImage: symbol)
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(Theme.ink)
-            .labelStyle(TintedLabel(tint: tint))
-            .padding(.horizontal, 12).padding(.vertical, 7)
-            .background(.white.opacity(0.92), in: Capsule())
-    }
-}
-
-func localizedMachine(_ name: String) -> String {
-    switch name {
-    case "Washer": return String(localized: "Waschmaschine")
-    case "Dryer": return String(localized: "Trockner")
-    case "Dishwasher": return String(localized: "Spülmaschine")
-    default: return name
-    }
-}
-
-struct TintedLabel: LabelStyle {
-    let tint: Color
-    func makeBody(configuration: Configuration) -> some View {
+    private func bubble(_ text: String, dot: Bool = true, green: Bool = false) -> some View {
         HStack(spacing: 6) {
-            configuration.icon.foregroundStyle(tint)
-            configuration.title
-        }
+            if dot { Circle().fill(Theme.green).frame(width: 8, height: 8) }
+            Text(text).font(Theme.font(13, .semibold)).foregroundStyle(green ? Theme.green : Theme.ink)
+        }.padding(.horizontal, 12).padding(.vertical, 7).background(.white, in: Capsule())
+            .shadow(color: .black.opacity(0.10), radius: 5, y: 3)
     }
 }
 
-struct Triangle: Shape {
-    func path(in r: CGRect) -> Path {
-        Path { p in
-            p.move(to: CGPoint(x: r.midX, y: r.minY))
-            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-            p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
-            p.closeSubpath()
+struct LivingScreen<Content: View>: View {
+    @Environment(AppStore.self) private var store
+    var phase: String? = nil
+    var caption: String? = nil
+    var savings: [String] = []
+    @ViewBuilder var content: Content
+    var body: some View {
+        GeometryReader { geo in
+            let heroHeight = geo.size.width * 384 / 402
+            ScrollView {
+                VStack(spacing: -32) {
+                    HouseHero(frame: store.frame, phase: phase, caption: caption, savings: savings)
+                        .frame(height: heroHeight)
+                    VStack(alignment: .leading, spacing: 14) { content; Spacer(minLength: 0) }
+                        .padding(.horizontal, Theme.pad).padding(.top, 22).padding(.bottom, 24)
+                        .frame(maxWidth: .infinity, minHeight: max(0, geo.size.height + geo.safeAreaInsets.top - heroHeight + 32), alignment: .topLeading)
+                        .background(Theme.bg, in: UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32))
+                }
+            }.scrollIndicators(.hidden).ignoresSafeArea(edges: .top)
         }
-    }
-}
-
-struct Parallelogram: Shape {
-    func path(in r: CGRect) -> Path {
-        Path { p in
-            p.move(to: CGPoint(x: r.minX + r.width * 0.3, y: r.minY))
-            p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
-            p.addLine(to: CGPoint(x: r.maxX - r.width * 0.3, y: r.maxY))
-            p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
-            p.closeSubpath()
+        .background(Theme.bg)
+        .overlay(alignment: .topTrailing) {
+            Button { store.showSettings = true } label: {
+                Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.ink).frame(width: 44, height: 44)
+                    .background(.white.opacity(0.88), in: Circle())
+            }.padding(.trailing, 16).padding(.top, 4).accessibilityLabel(tr("Einstellungen und Demo", "Settings and demo"))
         }
     }
 }

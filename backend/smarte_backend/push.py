@@ -14,6 +14,7 @@ from typing import Callable, Optional
 
 from smarte.config import in_any
 from smarte.story import StoryEvent
+from smarte.today import NAMES
 
 log = logging.getLogger(__name__)
 BUNDLE_ID = "app.smarte.demo"
@@ -33,6 +34,13 @@ def text_for(st: StoryEvent, lang: str = "en") -> Optional[tuple[str, str, str]]
                 f"Good time to start the {name} — the sun covers it.") if sun else \
                (f"Jetzt {name} starten." if de else f"Time to start the {name}.")
         return ("Jetzt starten" if de else "Start now"), body, f"smarte://today/{name}"
+    if st.push == "plan_changed":
+        name = st.effect["kind"]
+        old, new = st.effect["value"].split(" → ")
+        de_name = NAMES["de"].get(name.capitalize(), name.capitalize())
+        body = (f"Neue Wettervorhersage: {de_name} startet um {new} statt um {old}." if de else
+                f"New forecast: the {name} starts at {new} instead of {old}.")
+        return ("Plan geändert" if de else "Plan changed"), body, f"smarte://today/{name}"
     return None
 
 

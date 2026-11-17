@@ -26,13 +26,16 @@ More scenarios (run inside the folder after the first start, `source .venv/bin/a
 | Freezing January workday | `python -m smarte run --demo --date 2026-01-14 --open` |
 | Sunny June Saturday (prices go negative at noon) | `python -m smarte run --demo --date 2026-06-20 --open` |
 | **The scripted demo day** (cloud at 11, outing 13–16, stories) | `python -m smarte run --scenario demo/scenarios/demo-day-de.yaml --open` |
-| The demo day's story as text, instantly | `make rehearse` |
+| **The cloudy day** (sun forecast for 12, at 11 the forecast changes to 14: the washer moves) | `python -m smarte run --scenario demo/scenarios/demo-day-de-cloudy.yaml --open` |
+| The demo day's story as text, instantly | `make rehearse` (cloudy day: `python -m smarte rehearse demo/scenarios/demo-day-de-cloudy.yaml --allow-missing`) |
 | A real past day (its real weather and exchange prices) | `python -m smarte run --demo --replay 2026-06-20 --open` |
 | California instead of Germany | add `--config engine/config/california.yaml` |
 | Start the demo at a nice time | add `--start 16:00` |
 | Whole day instantly, text only | `python -m smarte run --fast --date 2026-11-03 --no-dashboard` |
 | What's the plan for today? | `python -m smarte plan` (or `--date 2026-01-14`) |
 | Real time (normal use) | `python -m smarte run` |
+| **Live: real time, real weather and prices, photo sensor = the sun** | `make live` (backend + Director; or pick "Live" in the Director or the app) |
+| **A day from your own data** (Excel sheet → demo day) | `python -m smarte day-sheet demo/data/my-day.xlsx`, fill it, then `python -m smarte import-day demo/data/my-day.xlsx`; the day appears in the Director and the app |
 | With the Arduino | `python -m smarte run --demo --port /dev/cu.usbmodem1101` (`python -m smarte ports` lists ports) |
 
 Without internet everything still runs on built-in weather/price curves (you'll see a warning).

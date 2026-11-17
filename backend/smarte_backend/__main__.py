@@ -14,7 +14,8 @@ def main() -> None:
     p.add_argument("--port", default=os.environ.get("SMARTE_PORT", ""),
                    help="Arduino: 'auto' (find it on USB), a device path, or leave out for a simulated one")
     p.add_argument("--day", default=os.environ.get("SMARTE_AUTOSTART", ""),
-                   help="start this day right away (sunny | cloudy); otherwise start it from the app or Director")
+                   help="start this right away (sunny | cloudy | live); otherwise start it from the app or Director")
+    p.add_argument("--live-config", help="the home for live mode (default: engine/config/germany.yaml)")
     p.add_argument("--day-seconds", type=float, help="real seconds per simulated day (default: the scenario's, 90)")
     p.add_argument("--http-port", type=int, default=8000)
     p.add_argument("--lan", action="store_true", help="listen on the network too (a real iPhone on the same Wi-Fi)")
@@ -27,7 +28,7 @@ def main() -> None:
     from .app import create_app
     from .session import DemoSession
 
-    session = DemoSession(port=args.port or None, day_seconds=args.day_seconds)
+    session = DemoSession(port=args.port or None, day_seconds=args.day_seconds, live_config=args.live_config)
     app = create_app(session=session, db_url=args.db, autostart=args.day)
     host = "0.0.0.0" if args.lan else "127.0.0.1"
     print(f"SmartE backend · Director http://localhost:{args.http_port}/director · API docs http://localhost:{args.http_port}/docs"

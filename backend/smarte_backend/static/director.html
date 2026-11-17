@@ -66,14 +66,26 @@ footer { display: grid; grid-template-columns: 1fr 420px; gap: 16px; padding: 14
 #status { position: fixed; right: 22px; bottom: 4px; font-size: 12px; color: var(--muted); }
 #keys { position: fixed; left: 22px; bottom: 4px; font-size: 12px; color: var(--muted); }
 
+/* simple view (the default): the house, a few causes and effects, one caption. "Details" (I) shows the rest. */
+body.simple footer, body.simple #keys, body.simple #detail, body.simple .extra { display: none; }
+body.simple #house svg { max-height: 62vh; }
+body.simple #caption { margin-bottom: 26px; }
+/* live: the real world, so no speed, chapters or timeline to steer */
+#live { display: none; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+#live b { background: var(--terra); color: #fff; border-radius: 999px; padding: 4px 12px; font-size: 14px; letter-spacing: .06em;
+  white-space: nowrap; }
+#live span { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.live #live { display: flex; }
+body.live #bar, body.live #speedBtns, body.live #prevCh, body.live #nextCh { display: none; }
+
 /* start screen + baseline overlay */
 .overlay { position: fixed; inset: 0; background: rgba(245,245,239,.94); display: none; align-items: center; justify-content: center; z-index: 5; }
 .overlay.show { display: flex; }
 .overlay .box { background: var(--card); border-radius: 28px; padding: 36px 42px; max-width: 720px; text-align: center; }
 .overlay h1 { margin: 0 0 6px; font-size: 34px; }
 .overlay p { color: var(--muted); }
-.days { display: flex; gap: 16px; margin-top: 18px; }
-.days button { flex: 1; border: 2px solid var(--line); background: var(--bg); border-radius: 20px; padding: 18px; cursor: pointer; font: inherit; text-align: left; }
+.days { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 18px; }
+.days button { flex: 1 1 200px; border: 2px solid var(--line); background: var(--bg); border-radius: 20px; padding: 18px; cursor: pointer; font: inherit; text-align: left; }
 .days button:hover { border-color: var(--ink); }
 .days b { display: block; font-size: 20px; }
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 16px; }
@@ -93,12 +105,13 @@ footer { display: grid; grid-template-columns: 1fr 420px; gap: 16px; padding: 14
 <header>
   <div id="clock" class="num">–</div>
   <div id="bar"><div class="track"></div><div class="fill" id="fill"></div><div class="dot" id="dot"></div></div>
+  <div id="live"><b>● LIVE</b><span id="src">–</span></div>
   <div id="weather">–</div>
   <div class="btns" id="speedBtns">
     <button id="play" title="Space">⏯</button>
     <button data-speed="0.5">×½</button><button data-speed="1">×1</button><button data-speed="2">×2</button><button data-speed="4">×4</button>
   </div>
-  <div class="btns"><button id="prevCh" title="←">◀︎</button><button id="nextCh" title="→">▶︎</button><button id="menu">Days</button></div>
+  <div class="btns"><button id="prevCh" title="←">◀︎</button><button id="nextCh" title="→">▶︎</button><button id="details" title="I">Details</button><button id="menu">Days</button></div>
   <div id="saved"><div class="k">Saved today</div><div class="v num" id="savedV">–</div></div>
 </header>
 
@@ -108,8 +121,8 @@ footer { display: grid; grid-template-columns: 1fr 420px; gap: 16px; padding: 14
     <div class="chip" id="c-sun"><span class="ic">☀️</span><span class="lbl">Sun<small id="sunSrc">–</small></span><span class="val num" id="v-sun">–</span></div>
     <div class="chip" id="c-price"><span class="ic">€</span><span class="lbl">Price<small id="sellTxt">–</small></span><span class="val num" id="v-price">–</span></div>
     <div class="chip" id="c-home"><span class="ic">🏠</span><span class="lbl">Who's home<small id="awake">–</small></span><span class="val" id="v-home">–</span></div>
-    <div class="chip" id="c-out"><span class="ic">🌡️</span><span class="lbl">Outside<small>inside <span id="tin" class="num">–</span></small></span><span class="val num" id="v-out">–</span></div>
-    <div class="chip" id="c-time"><span class="ic">⏰</span><span class="lbl">Time<small id="chapterTxt">–</small></span><span class="val" id="v-time">–</span></div>
+    <div class="chip extra" id="c-out"><span class="ic">🌡️</span><span class="lbl">Outside<small>inside <span id="tin" class="num">–</span></small></span><span class="val num" id="v-out">–</span></div>
+    <div class="chip extra" id="c-time"><span class="ic">⏰</span><span class="lbl">Time<small id="chapterTxt">–</small></span><span class="val" id="v-time">–</span></div>
   </div>
 
   <div id="house">
@@ -164,8 +177,8 @@ footer { display: grid; grid-template-columns: 1fr 420px; gap: 16px; padding: 14
     <div class="chip" id="e-car"><span class="ic">🚗</span><span class="lbl">Car<small id="carSoc">–</small></span><span class="val" id="v-car">–</span></div>
     <div class="chip" id="e-washer"><span class="ic">🧺</span><span class="lbl">Washer<small id="washerTxt">–</small></span><span class="val" id="v-washer">–</span></div>
     <div class="chip" id="e-dryer"><span class="ic">🌀</span><span class="lbl">Dryer<small id="dryerTxt">–</small></span><span class="val" id="v-dryer">–</span></div>
-    <div class="chip" id="e-heat_pump"><span class="ic">🔥</span><span class="lbl">Heat pump<small id="hpTxt">–</small></span><span class="val" id="v-hp">–</span></div>
-    <div class="chip" id="e-tank"><span class="ic">💧</span><span class="lbl">Water<small id="waterTxt">–</small></span><span class="val num" id="v-water">–</span></div>
+    <div class="chip extra" id="e-heat_pump"><span class="ic">🔥</span><span class="lbl">Heat pump<small id="hpTxt">–</small></span><span class="val" id="v-hp">–</span></div>
+    <div class="chip extra" id="e-tank"><span class="ic">💧</span><span class="lbl">Water<small id="waterTxt">–</small></span><span class="val num" id="v-water">–</span></div>
     <div class="chip" id="e-grid"><span class="ic">⚡</span><span class="lbl">Grid<small id="gridTxt">–</small></span><span class="val" id="v-grid">–</span></div>
   </div>
 </main>
@@ -176,12 +189,12 @@ footer { display: grid; grid-template-columns: 1fr 420px; gap: 16px; padding: 14
   <div class="panel"><h3>Energy today</h3><canvas id="chart" width="1200" height="220"></canvas></div>
   <div class="panel"><h3>Stories</h3><ul id="log"></ul></div>
 </footer>
-<div id="keys">Space play/pause · ←/→ chapters · 1–4 speed · C cloud · S sun · H home · A everyone leaves · T heatwave · R reset · B without SmartE · D days</div>
+<div id="keys">Space play/pause · ←/→ chapters · 1–4 speed · C cloud · S sun · H home · A everyone leaves · T heatwave · R reset · B without SmartE · D days · I details</div>
 <div id="status">connecting …</div>
 
 <div class="overlay" id="start"><div class="box">
   <h1>SmartE · Maple House</h1>
-  <p>Pick a day. The world is scripted, the house decides for itself.</p>
+  <p>Pick a scripted day, or go live: real time, real weather and prices, the photo sensor is the sun. The house decides for itself.</p>
   <div class="days" id="days"></div>
 </div></div>
 
@@ -215,17 +228,17 @@ async function control(action, value) {
 
 function connect() {
   const ws = new WebSocket(`ws://${location.host}/v1/demo/stream?client=director`);
-  ws.onopen = () => $("status").textContent = "live";
+  ws.onopen = () => $("status").textContent = "connected";
   ws.onclose = () => { $("status").textContent = "reconnecting …"; setTimeout(connect, 1000); };
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if (m.type === "hello") {
       series = []; $("log").innerHTML = ""; (m.stories || []).forEach(s => logStory(s)); onFrame(m.frame);
-      const last = (m.stories || []).slice(-1)[0];
-      if (last) showStory(last);                       // joining mid-day: the latest story right away
+      const last = (m.stories || []).filter(headline).slice(-1)[0];
+      if (last) showStory(last);                       // joining mid-day: the latest headline right away
     }
     if (m.type === "frame") onFrame(m.frame);
-    if (m.type === "story") { logStory(m.story); queue.push(m.story); }
+    if (m.type === "story") { logStory(m.story); if (headline(m.story)) { queue.push(m.story); queue = queue.slice(-3); } }
   };
 }
 
@@ -234,13 +247,25 @@ function onFrame(f) {
   if (f.scenarios) scenarios = f.scenarios;
   const idle = !f.t;
   $("start").classList.toggle("show", idle && !$("start").dataset.closed);
-  if (idle) { $("status").textContent = `live · board: ${f.board} · no day running`; return; }
+  if (idle) { $("status").textContent = `connected · board: ${f.board} · nothing running`; return; }
   if (F && (F.scenario !== f.scenario || f.t < F.t)) {     // a new day: start the caption and chart over
     series = []; $("log").innerHTML = ""; queue = []; showing = null;
+    document.querySelectorAll(".glow").forEach(e => e.classList.remove("glow"));
   }
   F = f; chapters = f.chapters || [];
-  if (!showing) {                                       // no story yet: say what the house does, in its own words
-    $("cap").textContent = f.chapter ? f.chapter.title : f.clock;
+  const live = f.mode === "live";
+  document.body.classList.toggle("live", live);
+  if (live) {                                           // the real world: where the numbers come from
+    const s = f.sources || {};
+    $("src").textContent = `${s.place} · weather: ${s.weather} · prices: ${s.prices} · sun: ${s.sun}` +
+                           (s.sensor_raw == null ? "" : ` (A0 reads ${s.sensor_raw})`);
+  }
+  if (live || !showing) {                               // live, or no story yet: what the house does right now
+    const n = f.now || {};
+    if (live && n.cause) {
+      $("cap").innerHTML = n.effect ? `${n.cause}<span class="arrow">──►</span>${n.effect}` : n.cause;
+      $("caption").style.setProperty("--glow", COLORS[n.kind] || "#747970");
+    } else $("cap").textContent = f.chapter ? f.chapter.title : f.clock;
     $("detail").textContent = f.reason || "";
   }
   const cur = f.currency;
@@ -281,7 +306,7 @@ function onFrame(f) {
   if (series.length > 2000) series.shift();
   drawChart();
   const b = f.board || "";
-  $("status").textContent = `live · Arduino: ${b}` + (f.light ? ` · light ${f.light === "G" ? "green" : f.light === "R" ? "red" : "off"}` : "");
+  $("status").textContent = `connected · Arduino: ${b}` + (f.light ? ` · light ${f.light === "G" ? "green" : f.light === "R" ? "red" : "off"}` : "");
   $("bWithout").textContent = money(-f.money.baseline_today, cur); $("bWith").textContent = money(-f.money.today, cur);
   $("bSaved").textContent = money(f.money.saved_today, cur);
 }
@@ -358,12 +383,15 @@ function logStory(s) {
   $("log").prepend(li);
 }
 
-// the caption: one story at a time, each held at least 4 s
+// the caption: one headline moment at a time, each held at least 6 s. Quiet stories (severity "info") only go to the log.
+const headline = s => s.severity !== "info";
+const HOLD_MS = 6000;
 const HL = { sun: ["c-sun", "h-sun"], price: ["c-price"], home: ["c-home", "h-rooms"], time: ["c-time"], car: ["e-car", "h-car"],
   ev_bar: ["e-car"], washer: ["e-washer", "h-washer"], dryer: ["e-dryer", "h-dryer"], dishwasher: ["h-dishwasher"],
   heat_pump: ["e-heat_pump", "h-heat_pump"], tank: ["e-tank", "h-tank"], grid: ["e-grid", "h-grid"], rooms: ["h-rooms"],
   money: ["saved"] };
 function showStory(s) {
+  if (F && F.mode === "live") return;                  // live: the caption says what happens right now
   showing = s; shownAt = performance.now();
   const color = COLORS[s.cause.kind] || "#747970";
   document.documentElement.style.setProperty("--glow", color);
@@ -380,7 +408,10 @@ function showStory(s) {
   }
 }
 setInterval(() => {
-  if (queue.length && (!showing || performance.now() - shownAt > 4000)) showStory(queue.shift());
+  // after a jump many stories arrive at once: skip the ones the clock has long left behind, keep the latest
+  const stale = s => F && F.t && (new Date(F.t) - new Date(s.t)) > 3 * 3600e3;
+  while (queue.length > 1 && stale(queue[0])) queue.shift();
+  if (queue.length && (!showing || performance.now() - shownAt > HOLD_MS)) showStory(queue.shift());
 }, 200);
 
 // start screen
@@ -390,6 +421,11 @@ async function loadDays() {
   $("days").querySelectorAll("button").forEach(b => b.onclick = () => { $("start").classList.remove("show"); $("start").dataset.closed = 1;
     queue = []; showing = null; control("start", b.dataset.day); });
 }
+const setDetails = on => { document.body.classList.toggle("simple", !on); $("details").classList.toggle("on", on);
+  try { localStorage.setItem("smarte-details", on ? "1" : ""); } catch (e) {} };
+let wantDetails = false; try { wantDetails = localStorage.getItem("smarte-details") === "1"; } catch (e) {}
+setDetails(wantDetails);
+$("details").onclick = () => setDetails(document.body.classList.contains("simple"));
 $("menu").onclick = () => { delete $("start").dataset.closed; $("start").classList.add("show"); };
 $("start").onclick = e => { if (e.target.id === "start" && F && F.t) { $("start").classList.remove("show"); $("start").dataset.closed = 1; } };
 $("play").onclick = () => control(F && F.state === "playing" ? "pause" : "play");
@@ -413,6 +449,7 @@ document.addEventListener("keydown", e => {
   else if (k === "r") { queue = []; showing = null; control("reset"); }
   else if (k === "b") $("baseline").classList.toggle("show");
   else if (k === "d") $("menu").click();
+  else if (k === "i") $("details").click();
 });
 loadDays(); connect();
 </script>

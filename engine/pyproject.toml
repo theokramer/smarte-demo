@@ -10,7 +10,8 @@ requires-python = ">=3.9"
 dependencies = ["requests>=2.31", "PyYAML>=6.0", "pyserial>=3.5", "tzdata"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "openpyxl>=3.1"]
+xlsx = ["openpyxl>=3.1"]          # the day sheet: python -m smarte day-sheet / import-day
 
 [tool.setuptools]
 packages = ["smarte"]
