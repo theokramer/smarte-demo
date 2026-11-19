@@ -34,6 +34,7 @@ More scenarios (run inside the folder after the first start, `source .venv/bin/a
 | Whole day instantly, text only | `python -m smarte run --fast --date 2026-11-03 --no-dashboard` |
 | What's the plan for today? | `python -m smarte plan` (or `--date 2026-01-14`) |
 | Real time (normal use) | `python -m smarte run` |
+| **The split screen for the demo video** (sky + sun + clouds, place for the house film, clock, the machines' times, one big caption) | `make video` (or `make video DAY=cloudy SECONDS=240`), then record http://localhost:8000/video — see `docs/DECISIONS.md` |
 | **Live: real time, real weather and prices, photo sensor = the sun** | `make live` (backend + Director; or pick "Live" in the Director or the app) |
 | **A day from your own data** (Excel sheet → demo day) | `python -m smarte day-sheet demo/data/my-day.xlsx`, fill it, then `python -m smarte import-day demo/data/my-day.xlsx`; the day appears in the Director and the app |
 | With the Arduino | `python -m smarte run --demo --port /dev/cu.usbmodem1101` (`python -m smarte ports` lists ports) |

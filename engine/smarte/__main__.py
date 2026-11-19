@@ -23,7 +23,8 @@ import json
 import shutil
 import subprocess
 
-from .arduino import LIGHT_NAMES, SerialLink, SimulatedLink, apply_calibration, calibration_range, find_arduino
+from .arduino import (LIGHT_NAMES, SerialLink, SimulatedLink, apply_calibration, calibration_range, find_arduino,
+                      three_point_calibration)
 from .clock import DemoClock, RealClock
 from .config import hhmm_to_time, load_config
 from .house import HouseState, update_jobs
@@ -268,33 +269,48 @@ def cmd_hwtest(args) -> None:
     link._send(["M 0"])
     print("    … and stop in the middle")
 
-    print(f"4/4 Photo sensor — for {args.seconds} s: COVER the sensor with your hand, then take your hand away.")
+    print("4/4 Photo sensor — three short steps, follow the prompts:")
     seen: list[list[int]] = []
-    a0: list[float] = []
-    end = time.time() + args.seconds
-    while time.time() < end:
-        link._send(["PING"])
-        if link.raw_pins:
-            seen.append(list(link.raw_pins))
-        if link.raw is not None:
-            a0.append(link.raw)
-            bar = "#" * int(link.raw / 1023 * 40)
-            print(f"\r    A0 {link.raw:6.0f}  {bar:<40}", end="", flush=True)
-        time.sleep(0.2)
-    print()
+
+    def step(what: str, seconds: float) -> list[float]:
+        """Say what to do, give two seconds to do it, then read for `seconds`."""
+        print(f"    {what}")
+        values: list[float] = []
+        end = time.time() + 2 + seconds
+        while time.time() < end:
+            link._send(["PING"])
+            if link.raw_pins:
+                seen.append(list(link.raw_pins))
+            if link.raw is not None:
+                left = end - time.time()
+                if left <= seconds:
+                    values.append(link.raw)
+                bar = "#" * int(link.raw / 1023 * 40)
+                print(f"\r      A0 {link.raw:6.0f}  {bar:<40} {'get ready' if left > seconds else 'reading  '}", end="", flush=True)
+            time.sleep(0.2)
+        print()
+        return values
+
+    each = max(3.0, args.seconds / 3)
+    room = step("1) Leave the sensor alone (room light).", each)
+    covered = step("2) COVER the sensor completely with your hand and keep it covered.", each)
+    lit = step("3) Take your hand away and hold your PHONE LIGHT right on the sensor.", each)
     if seen:
         spans = [max(r[i] for r in seen) - min(r[i] for r in seen) for i in range(len(seen[0]))]
         best = max(range(len(spans)), key=lambda i: spans[i])
         print("    change per pin: " + "  ".join(f"A{i} {s}" for i, s in enumerate(spans)))
         if best != 0 and spans[best] > 50:
             print(f"    The sensor seems to be on A{best}, not A0. Change SENSOR_PIN in {LIGHT_SKETCH.name}.ino.")
-    if len(a0) > 5 and max(a0) - min(a0) >= 50:
-        dark, bright = calibration_range(a0)
+    try:
+        cal = three_point_calibration(room, covered, lit)
         CALIBRATION.parent.mkdir(exist_ok=True)
-        CALIBRATION.write_text(json.dumps({"dark_raw": dark, "bright_raw": bright, "port": port}))
-        print(f"    covered = {dark}, room light = {bright}  → saved, every run with this board uses it")
-    else:
-        print("    The sensor barely changed. Check its wiring (5 V – photo resistor – A0 – 10 kΩ – GND).")
+        CALIBRATION.write_text(json.dumps(dict(cal, port=port)))
+        way = "higher" if cal["bright_raw"] > cal["dark_raw"] else "lower"
+        print(f"    covered = {cal['dark_raw']}, room light = {cal['bright_raw']}, phone light = "
+              f"{cal.get('sun_raw', 'not seen (live mode learns it when you hold a light on it)')}"
+              f"  → saved. This sensor reads {way} when it gets brighter.")
+    except ValueError as e:
+        print(f"    Not saved: {e}")
     link._send(["T G"])
     link.close()
     print(f"\nAll set. Start the demo day on the real board:\n"

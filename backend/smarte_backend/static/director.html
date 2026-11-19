@@ -258,7 +258,7 @@ function onFrame(f) {
   if (live) {                                           // the real world: where the numbers come from
     const s = f.sources || {};
     $("src").textContent = `${s.place} · weather: ${s.weather} · prices: ${s.prices} · sun: ${s.sun}` +
-                           (s.sensor_raw == null ? "" : ` (A0 reads ${s.sensor_raw})`);
+                           (s.sensor_light == null ? "" : `, ${s.sensor_light} % light`);
   }
   if (live || !showing) {                               // live, or no story yet: what the house does right now
     const n = f.now || {};

@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Optional
 
+from smarte.arduino import sensor_light
 from smarte.controller import EPS
 from smarte.house import is_dark
 from smarte.today import cents, default_lang, money, today_items, windows
@@ -108,7 +109,10 @@ def frame(s: DemoSession) -> dict:
         # where the numbers come from (live: the real services; a demo day: the script)
         "sources": {"weather": r.forecast.source, "prices": r.prices.spot_source if r.prices.needs_spot else "tariff",
                     "sun": r.sun_source, "place": cfg.home.name,
-                    "sensor_raw": None if getattr(r.link, "raw", None) is None else round(r.link.raw)},
+                    "sensor_raw": None if getattr(r.link, "raw", None) is None else round(r.link.raw),
+                    # the light on the photo sensor in percent: the raw reading can fall when it gets brighter
+                    "sensor_light": None if getattr(r.link, "raw", None) is None
+                    else round(100 * sensor_light(r.link.raw, cfg.sensor, direct=s.live))},
         "chapter": s.chapter_now(), "chapters": s.chapters(),
         "phase": phase(cfg, d.time), "sun_position": _r(pos, 3),
         "sunrise": rise.strftime("%H:%M") if rise else None, "sunset": set_.strftime("%H:%M") if set_ else None,

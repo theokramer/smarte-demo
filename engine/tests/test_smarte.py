@@ -337,6 +337,38 @@ def test_wokwi_diagram_matches_the_sketch_pins():
     assert all(f"led_{name}:C" in grounded for name in wanted)
 
 
+
+def test_a_direct_light_becomes_full_sun_on_either_kind_of_sensor():
+    from smarte.arduino import SunLearner, sensor_light
+    from smarte.config import Sensor
+    # (covered, room light), a lamp on it: the real board (higher = brighter) and the same sensor wired the other way
+    for sensor, lamp, room in ((Sensor(550, 918), 985, 918), (Sensor(473, 105), 38, 105)):
+        learner = SunLearner()
+        assert not any(learner.see(room + d, sensor) for d in (0, 2, -2, 1, 0, -1))          # room light flickers a little
+        assert not learner.see(lamp, sensor) and not learner.see(room, sensor)               # a spike
+        seen = [learner.see(r, sensor) for r in (lamp, lamp + 3, lamp - 3, lamp)]
+        assert seen == [False, False, False, True]
+        assert abs(sensor.sun_raw - lamp) <= 3
+        assert sensor_light(lamp, sensor, direct=True) > 0.9 and 0.2 < sensor_light(room, sensor, direct=True) < 0.4
+        assert sensor_light(sensor.dark_raw, sensor, direct=True) == 0
+        assert sensor_light(room, sensor) == 1.0                                              # scripted days: unchanged
+
+
+def test_calibration_takes_its_direction_from_the_covered_step():
+    """What `smarte hwtest` measures: left alone, covered, a phone light on it. The old way (the extreme reached first
+    is "dark") stored the real board upside down: dark 998, bright 921."""
+    from smarte.arduino import three_point_calibration
+    room, covered, lit = [918, 919, 917, 918], [858, 638, 599, 557, 550, 546, 558], [929, 965, 982, 985, 989, 983]
+    assert three_point_calibration(room, covered, lit) == {"dark_raw": 546, "bright_raw": 918, "sun_raw": 985}
+    assert three_point_calibration(room, covered, []) == {"dark_raw": 546, "bright_raw": 918}
+    assert three_point_calibration(room, covered, [600, 700]) == {"dark_raw": 546, "bright_raw": 918}    # no light came
+    flipped = three_point_calibration([105, 104, 106], [300, 473, 470], [60, 40, 38, 39])    # wired the other way round
+    assert flipped == {"dark_raw": 473, "bright_raw": 105, "sun_raw": 39}
+    with pytest.raises(ValueError, match="barely changed"):
+        three_point_calibration(room, [915, 920, 912], lit)
+
+
+
 @pytest.mark.parametrize("values, expected", [([250, 250, 250], "barely changed"), ([1000, 500, 10], "dark_raw: 1000")])
 def test_calibrate_only_suggests_values_if_the_sensor_moved(monkeypatch, capsys, values, expected):
     readings = iter(values * 1000)

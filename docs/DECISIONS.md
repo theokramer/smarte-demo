@@ -200,3 +200,47 @@ A 90-second day showed 12 to 14 big captions, and the app's Today screen rewrote
   still runs without it.
 - "Sun from 12:00" now needs a stretch of more than an hour. With forecasts in whole hours, one sunny hour used to count.
 
+## 2026-11-17 · Photo sensor: the calibration was upside down; a phone light is full sun
+- Measured on the real board: covered 546, room light 918, phone light 983. It reads higher when it gets brighter (5 V –
+  photo resistor – A0 – 10 kΩ – GND). The saved calibration said dark 998, bright 921, so in live mode a phone light made
+  the sun go down. Cause: `smarte hwtest` took "the extreme reached first" as dark.
+- `smarte hwtest` now asks for three steps on purpose (leave it alone, cover it, phone light on it) and takes the direction
+  from the covered step (`three_point_calibration`). It saves `dark_raw`, `bright_raw` (room light) and `sun_raw`.
+- Live mode (the sensor is the sun) measures light by the photo resistor's conductance, not the raw reading. The reading is
+  a voltage divider and flattens near the top: room and phone light are 65 counts apart, covered is 370 below. By
+  conductance the room is about a third of the phone's light: phone light 6 kW, room light about 1.9 kW, covered 0.
+- If a calibration has no `sun_raw`, live mode learns it: clearly more light than anything so far (1.5× at first, 1.15×
+  later), held for 4 readings, becomes the top and is saved with the calibration. A single flash doesn't count.
+- Scripted days are unchanged: room light is "the sky as scripted", covering the sensor is a cloud, a phone light adds nothing.
+- The Director shows the light on the sensor in percent instead of the raw number (`sources.sensor_light`).
+
+## 2026-11-19 · The split screen for the demo video (`/video`)
+- A new page next to the Director, made to be recorded: 1920 × 1080, scaled to the window.
+  `make video DAY=cloudy SECONDS=240` starts the backend with that day and opens the page.
+- Second version, after the first was "overwhelming" and "too AI-looking": it shows as little as the sketch did.
+  Left two thirds: the sky with the sun (a plain disc on a dotted line, its way across the day) and flat clouds, a free
+  rectangle for the film of the physical house (860 × 484 at 210, 316; key G makes it pure green for keying), and one
+  caption with one coloured word. Right third: the analog clock with the time under it, and the three machines in the order
+  they run: name and time, the old time struck through when a new plan moved it, "until 15:30" and a bar while it runs,
+  "done" after. A dot travels down the line between them: where the day is. Gone: the drawn car and grid pole, the power
+  dots, the icon next to the caption, the date, "saved today", the sun chart with forecast and pricey hours, and the
+  car / heat pump / hot water chips. The message still carries that data (`strip`, `chips`, `flows`, `saved`).
+- Everything on it comes from the engine (`GET /v1/demo/video`, WebSocket `/v1/demo/video/stream`, 5 messages a second):
+  the caption from the decision, the list from the plan, the sky from the sun the house really gets. Nothing is scripted
+  on the page, so changing a scenario's inputs changes the video. It reads the same session that drives the Arduino, the
+  Director and the app, live mode included. The page only moves the clock smoothly between messages.
+- The sun crosses from left to right between the day's sunrise and sunset. It is fainter and redder when the clear-sky sun
+  is weak (morning, evening) and full at the day's best moment. Clouds = what is missing from the clear sky right now
+  (`cloud_cover`): the scripted clouds, an injected cloud (key C), a hand over the photo sensor. On a measured day the
+  clear sky is the measured curve with its dips filled in, so a passing cloud shows and a hazy morning doesn't.
+- The machines' list needs a memory the engine doesn't have, so the backend keeps a `Watch` per day (`watch.py`): first
+  plan, where a new plan moved it (in steps of at least 30 minutes, the same step that makes a `replan` story), when it
+  really ran.
+- The big caption is one of six (running on sunshine, sunshine charges the car, buying from the grid, the car powers the
+  house, the grid charges the car, panels turned down). Minute by minute the house flips between them when sun and need
+  are close, so the caption shows what the house mostly did over the last 20 minutes and switches at a 60 % share: about
+  a dozen changes a day, never two within ten minutes. The car is named only when it takes at least 0.5 kW.
+- The Director's headline stories take the line under the caption for 7 seconds each (cause → effect, in sentence case);
+  otherwise that line is empty. Key I fills it with what else is going on ("the washer is running · we sell what's
+  left"). The morning message is left out: it belongs to the phone.
+- Fonts are the Mac's own (Avenir Next Condensed Heavy, DIN Alternate), so recording needs no network.

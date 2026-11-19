@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Optional
 
-from .arduino import sensor_to_kw
+from .arduino import SunLearner, sensor_light, sensor_to_kw
 from .baseline import Comparison
 from .clock import elapsed
 from .config import Config, hhmm_to_time
@@ -68,6 +68,8 @@ class Runner:
         self.cloud_until: Optional[datetime] = None    # an injected cloud (Director key C) until this time
         self.cloud_factor = 0.25
         self.sun_source = "starting"
+        self._sun_learner = SunLearner()               # live: what a direct light reads like on this sensor
+        self.on_sun_learned = None                     # callback(sun_raw), e.g. to save it with the calibration
         self.history: list[dict] = []
         self._replan = True
         self._jumped = False
@@ -124,10 +126,17 @@ class Runner:
             s = self.cfg.sensor
             if self.sun_mode != "sensor" and getattr(self.link, "follows_forecast", False):
                 raw = None                             # it only echoes the forecast: don't apply the sun twice
-            solar_kw, self.sun_source = sun_now(self.sun_mode, self.forecast.actual_solar_kw(now), raw,
-                                                s.dark_raw, s.bright_raw, self.cfg.solar.peak_kw)
-            if raw is not None and self.sun_mode == "sensor":
+            if raw is not None and self.sun_mode == "sensor" and not getattr(self.link, "follows_forecast", False):
+                # a real sensor is the sun: full sun is a direct light on it, and the room's light is a share of that
+                if self._sun_learner.see(raw, s) and self.on_sun_learned:
+                    self.on_sun_learned(s.sun_raw)
+                solar_kw = round(sensor_light(raw, s, direct=True) * self.cfg.solar.peak_kw, 3)
                 self.sun_source = getattr(self.link, "sensor_name", "photo sensor")
+            else:                                      # a scripted day (room light is the sky as scripted), or simulated
+                solar_kw, self.sun_source = sun_now(self.sun_mode, self.forecast.actual_solar_kw(now), raw,
+                                                    s.dark_raw, s.bright_raw, self.cfg.solar.peak_kw)
+                if raw is not None and self.sun_mode == "sensor":
+                    self.sun_source = getattr(self.link, "sensor_name", "photo sensor")
         if self.cloud_until is not None and self.sun_override is None:
             if now < self.cloud_until:
                 solar_kw = round(solar_kw * self.cloud_factor, 3)

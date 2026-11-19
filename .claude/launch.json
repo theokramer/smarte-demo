@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "smarte-video",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": ["-m", "smarte_backend", "--http-port", "8011", "--db", "sqlite:///.cache/video-preview.sqlite"],
+      "port": 8011
+    }
+  ]
+}

@@ -1,10 +1,12 @@
 """Backend API: auth, onboarding, starting a day from the app, live frames, stories, controls, pushes."""
+import json
 from datetime import datetime, timedelta
 
 import pytest
 import yaml
 from fastapi.testclient import TestClient
 
+from smarte_backend import views
 from smarte_backend.app import DEMO_TOKEN, create_app
 from smarte_backend.push import Pusher
 from smarte_backend.session import DemoSession
@@ -198,6 +200,48 @@ def test_live_mode_runs_on_real_time_and_the_photo_sensor_is_the_sun(tmp_path):
         assert c.get("/v1/homes/demo/today?lang=en", headers=H).json()["ready"]
         f = c.post("/v1/demo/control", json={"action": "start", "value": "sunny"}).json()   # back to a scripted day
         assert f["mode"] == "demo" and f["t"][11:16] == "05:30"
+
+
+def test_live_mode_a_phone_light_is_full_sun_and_the_room_a_dim_day(tmp_path):
+    """The real board: covered 550, room light 918, phone light 985 (it reads higher when brighter, and flattens near
+    the top). Light on the sensor makes more power, never less."""
+    cal = tmp_path / "cal.json"
+    cal.write_text('{"dark_raw": 550, "bright_raw": 918, "port": "/dev/fake"}')    # a calibration without the phone light
+    s = DemoSession(port="/dev/fake", autostep=False, live_offline=True, calibration=cal)
+    s._serial = FakeBoard(raw=918)                             # the room's light
+    s.start("live")
+    sun = lambda: s.runner.last_decision.solar_kw
+    light = lambda: views.frame(s)["sources"]["sensor_light"]
+
+    def read(raw, ticks=1):
+        s._serial.raw = raw
+        for _ in range(ticks):
+            s.tick()
+        return sun()
+
+    assert sun() == 6.0 and light() == 100                     # nothing brighter seen yet: room light is the top
+    read(985), read(918, 5)                                    # one bright flash is not a light held on it
+    assert s.runner.cfg.sensor.sun_raw is None and sun() == 6.0
+    assert read(985, 5) == 6.0 and s.runner.cfg.sensor.sun_raw == 985 and light() == 100    # held for a second
+    assert json.loads(cal.read_text()) == {"dark_raw": 550, "bright_raw": 918, "port": "/dev/fake", "sun_raw": 985}
+    room = read(918)                                           # light away: the room is a dim day now
+    assert 1.5 < room < 2.2 and light() == round(100 * room / 6)
+    assert read(550) == 0 and light() == 0                     # covered: night
+    steps = [read(raw) for raw in (550, 700, 850, 918, 950, 975, 985, 1000)]
+    assert steps == sorted(steps) and steps[-1] == 6.0         # more light is never less power
+    s.start("live")                                            # a new run knows it from the calibration file
+    assert s.runner.cfg.sensor.sun_raw == 985 and 1.5 < read(918) < 2.2
+    s._serial.raw = 918                                        # a scripted day: room light is still the scripted sky
+    s.start("sunny")
+    s.advance(7 * 60)
+    assert s.runner.last_decision.solar_kw > 4 and views.frame(s)["sources"]["sensor_light"] == 100
+    s._serial.raw = 985                                        # … and a phone light can't add to the script
+    s.advance(2)
+    assert s.runner.last_decision.solar_kw > 4
+    s._serial.raw = 550                                        # covering it is a cloud
+    s.advance(2)
+    assert s.runner.last_decision.solar_kw == 0
+    s.close()
 
 
 def test_the_backend_uses_the_sensor_calibration_on_demo_days_too(tmp_path):

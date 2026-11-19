@@ -93,8 +93,9 @@ class Solar:
 
 @dataclass
 class Sensor:
-    dark_raw: int = 40
-    bright_raw: int = 900
+    dark_raw: int = 40                # covered
+    bright_raw: int = 900             # room light: on a scripted day this is "the sky as scripted"
+    sun_raw: Optional[int] = None     # a lamp or phone light right on it: full sun when the sensor is the sun (live)
 
 
 @dataclass

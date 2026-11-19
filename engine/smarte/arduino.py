@@ -79,13 +79,104 @@ CALIBRATION = Path(".cache") / "sensor_calibration.json"    # written by `smarte
 
 
 def apply_calibration(cfg, path: Path | None = None) -> bool:
-    """Use the photo sensor range measured by `smarte hwtest` (covered = dark, room light = bright). True if found."""
+    """Use the photo sensor range measured by `smarte hwtest` (covered = dark, room light = bright) and, if a direct
+    light was seen since, its reading (`sun_raw`). True if found."""
     try:
         c = json.loads((path or CALIBRATION).read_text())
         cfg.sensor.dark_raw, cfg.sensor.bright_raw = int(c["dark_raw"]), int(c["bright_raw"])
+        cfg.sensor.sun_raw = int(c["sun_raw"]) if c.get("sun_raw") is not None else None
         return True
-    except (OSError, KeyError, ValueError):
+    except (OSError, KeyError, ValueError, TypeError):
         return False
+
+
+def save_sun_raw(sun_raw: int, path: Path | None = None) -> None:
+    """Keep the direct-light reading with the calibration, so the next run knows it too."""
+    path = path or CALIBRATION
+    try:
+        c = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return                              # no calibration file: nothing to add it to
+    c["sun_raw"] = int(sun_raw)
+    path.write_text(json.dumps(c))
+
+
+def sun_top(sensor) -> int:
+    """The reading that counts as full sun when the sensor is the sun: the direct light if one was seen, else room light."""
+    return sensor.sun_raw if sensor.sun_raw is not None else sensor.bright_raw
+
+
+ADC_MAX = 1023
+
+
+def light_level(raw: float, higher_is_brighter: bool) -> float:
+    """How much light falls on the photo resistor, in arbitrary units. The raw reading is a voltage divider, so it
+    flattens out near the end of its range: on the real board a bright room reads 918, a phone light 985 and the top is
+    1023. The resistor's conductance behind it keeps growing with the light, so that is what we compare."""
+    raw = min(max(float(raw), 8.0), ADC_MAX - 8.0)        # the last few counts are noise, not light
+    return raw / (ADC_MAX - raw) if higher_is_brighter else (ADC_MAX - raw) / raw
+
+
+def sensor_light(raw: float, sensor, direct: bool = False) -> float:
+    """How bright the sensor sees it, 0..1.
+    direct=False (scripted days): against room light, straight from the reading. Room light = 1, covered = 0.
+    direct=True (the sensor is the sun): against a direct light, by the light itself. A phone light = 1, covered = 0,
+    and room light is whatever share of the phone's light the room has."""
+    if not direct:
+        return sensor_to_kw(raw, sensor.dark_raw, sensor.bright_raw, 1.0)
+    if sensor.bright_raw == sensor.dark_raw:
+        return 0.0
+    up = sensor.bright_raw > sensor.dark_raw
+    dark, top = light_level(sensor.dark_raw, up), light_level(sun_top(sensor), up)
+    if top <= dark:
+        return 0.0
+    return round(max(0.0, min(1.0, (light_level(raw, up) - dark) / (top - dark))), 4)
+
+
+class SunLearner:
+    """Learns what "full sun" reads like on this sensor. Room light is all a calibration may know, and a lamp or a phone
+    light held on the sensor is much more light than that. When such a light holds for a few readings in a row, it
+    becomes the new top (a single spike doesn't count). Works for sensors that read higher and ones that read lower
+    when it gets brighter."""
+    HOLD = 4                    # readings in a row (about a second)
+
+    def __init__(self):
+        self.recent: list[tuple[float, float]] = []      # (light, raw)
+
+    def see(self, raw: float, sensor) -> bool:
+        """True when this reading moved the top (sensor.sun_raw)."""
+        if sensor.bright_raw == sensor.dark_raw:
+            return False
+        up = sensor.bright_raw > sensor.dark_raw
+        # clearly more light than anything so far: half as much again at first, then 15 % more than the best
+        need = (1.5 if sensor.sun_raw is None else 1.15) * light_level(sun_top(sensor), up)
+        self.recent = (self.recent + [(light_level(raw, up), raw)])[-self.HOLD:]
+        if len(self.recent) < self.HOLD or min(self.recent)[0] < need:
+            return False
+        sensor.sun_raw = int(round(min(self.recent)[1]))             # the dimmest of them: nothing it didn't hold
+        self.recent = []
+        return True
+
+
+def three_point_calibration(room: list, covered: list, lit: list) -> dict:
+    """Calibration from three steps done on purpose: left alone, covered, a phone light on it. Which way the sensor
+    reads comes from the covered step, never from a guess. Raises ValueError with what went wrong."""
+    mid = lambda v: sorted(v)[len(v) // 2]
+    if not room or not covered:
+        raise ValueError("no readings")
+    r = mid(room)
+    c = min(covered, key=lambda v: -abs(v - r))                     # the reading farthest from room light
+    if abs(c - r) < 30:
+        raise ValueError(f"covering it barely changed the reading ({r:.0f} → {c:.0f}). Check the wiring "
+                         "(5 V – photo resistor – A0 – 10 kΩ – GND) and cover it completely.")
+    out = {"dark_raw": int(c), "bright_raw": int(r)}
+    if lit:
+        up = r > c
+        best = max(lit) if up else min(lit)
+        if (best - r) * (1 if up else -1) >= 15:                     # the light really is brighter than the room
+            near = [v for v in lit if abs(v - best) <= 0.25 * abs(best - r)]
+            out["sun_raw"] = int(mid(near))
+    return out
 
 
 def calibration_range(readings: list[float]) -> tuple[int, int]:

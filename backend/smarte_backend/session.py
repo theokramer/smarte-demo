@@ -17,7 +17,7 @@ from typing import Callable, Optional
 
 import yaml
 
-from smarte.arduino import CALIBRATION, SerialLink, SimulatedLink, apply_calibration, find_arduino
+from smarte.arduino import CALIBRATION, SerialLink, SimulatedLink, apply_calibration, find_arduino, save_sun_raw
 from smarte.clock import DemoClock, RealClock, elapsed
 from smarte.config import hhmm_to_time, load_config
 from smarte.prices import PriceBook
@@ -25,6 +25,8 @@ from smarte.runner import Runner
 from smarte.scenario import Scenario, load_scenario
 from smarte.story import StoryEvent
 from smarte.weather import SolarForecast
+
+from .watch import Watch
 
 log = logging.getLogger(__name__)
 
@@ -96,6 +98,7 @@ class DemoSession:
         self.status = Status()
         self.runner: Optional[Runner] = None
         self.scenario: Optional[Scenario] = None
+        self.watch: Optional[Watch] = None        # what the video page remembers of this day
         self.version = 0                          # goes up with every decision (the live stream sends on change)
         self.stories: list[dict] = []             # all stories of this run, in order
         self.link_error: Optional[str] = None
@@ -160,15 +163,24 @@ class DemoSession:
             self.runner = Runner(cfg, clock, self._fc, pb, link, tick_real_s=TICK_S, printer=lambda s: None,
                                  sun_mode=sun_mode)
             self.runner.on_story = self._story
+            self.runner.on_sun_learned = lambda raw: save_sun_raw(raw, self.calibration)
             self.runner.refresh_data(clock.now(), force=True)
             self.stories = []
+            self.watch = Watch(cfg)
             self.status = Status("playing", key, 1.0)
-            self.runner.step()
+            self._step()
             self.version += 1
         if self.autostep:
             self._stop = threading.Event()          # each thread has its own: an old one can never come back
             self._thread = threading.Thread(target=self._loop, args=(self._stop,), daemon=True, name="smarte-day")
             self._thread.start()
+
+    def _step(self) -> None:
+        """One decision of the engine, and the video's Watch sees it."""
+        r = self.runner
+        d = r.step()
+        if self._end is None or d.time < self._end:      # a scripted day ends at midnight: the Watch keeps that day
+            self.watch.feed(d, r.plan, r.state)
 
     def _story(self, st: StoryEvent) -> None:
         d = st.to_dict()
@@ -194,7 +206,7 @@ class DemoSession:
             if self._end is not None and r.clock.now() >= self._end:
                 self._finish()
                 return
-            r.step()
+            self._step()
             self.version += 1
 
     def advance(self, minutes: float) -> None:
@@ -208,7 +220,7 @@ class DemoSession:
             target = r.clock.now() + timedelta(minutes=minutes)
             while r.clock.now() < min(target, self._end):
                 r.clock.advance(60)
-                r.step()
+                self._step()
             if r.clock.now() >= self._end:
                 self._finish()
             self.version += 1

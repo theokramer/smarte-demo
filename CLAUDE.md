@@ -36,6 +36,7 @@ engine/smarte/daysheet.py    day sheet (Excel): `smarte day-sheet` writes the em
 engine/smarte/rehearse.py    `make rehearse`: the demo day headless, chapter by chapter, checks all story types
 engine/smarte/validate.py    `make validate`: 365 days per market, every promise checked each tick
 engine/smarte/clock.py       clocks; use `elapsed`/`later` for real time, never subtract local times
+backend/smarte_backend/video.py + watch.py + static/video.html   the split screen for the demo video (`/video`, `make video`)
 demo/arduino/smarte_house/smarte_house.ino   full demo-house sketch (8 LED channels, motor, EV bar; Wokwi)
 demo/arduino/smarte_light/smarte_light.ino   the real board today: traffic light R/Y/G on pins 8/9/10, photo sensor A0
 demo/wokwi/           diagram.json, wokwi.toml, build/ (open this folder in VS Code for Wokwi)
@@ -73,6 +74,7 @@ python -m smarte run --scenario demo/scenarios/demo-day-de.yaml --open   # the s
 python -m smarte run --demo --replay 2026-06-20 --open                   # a real past day (Open-Meteo + aWATTar history)
 make rehearse                                         # the demo day's stories, must show 12 of 12 types
 make demo                                             # backend + Director (http://localhost:8000/director) + iOS app
+make video DAY=cloudy SECONDS=240                     # backend + the video split screen (http://localhost:8000/video)
 make live                                             # backend in live mode: real clock, Open-Meteo, aWATTar, photo sensor A0 = the sun
 ```
 
@@ -82,11 +84,22 @@ make live                                             # backend in live mode: re
 - `smarte_house` compiles for `arduino:avr:uno` and runs in Wokwi. `smarte_light` compiles for `arduino:renesas_uno:unor4wifi`
   (core installed 2026-11-10). The user decided not to pursue the Wokwi house (M2); real hardware instead.
 - California prices in the config are illustrative.
+- The real board's photo sensor reads HIGHER when brighter: covered ≈ 546, room light ≈ 918, phone light ≈ 983
+  (`.cache/sensor_calibration.json`, measured 2026-11-17; `smarte hwtest` measures all three in guided steps).
+  Scripted days measure against room light; live mode measures against the phone light (`sun_raw`) by conductance.
 
 ## Demo rule: calm
 A demo day has about 8 headline moments (story severity `story`/`big`); everything else is `info` and only goes to the log.
 The Director's default view is simple ("Details" / key I shows the rest). The app's Today headline and list change only when
 something real happens. Keep it that way: `backend/tests/test_api.py::test_a_demo_day_is_calm` counts.
+
+## Video page rule
+`/video` (1920 × 1080) has little on it, on purpose: left two thirds sky + sun + clouds + the place for the house film + one
+caption (one word coloured), right third the clock + the machines in the order they run, with a dot for where the day is.
+The user found a fuller version overwhelming (no chart, no chips, no car/grid drawings, no date or savings): add nothing
+without asking. It shows only what the engine says: `video.py` reads the decision and the plan, `watch.py` remembers the day
+(each machine's planned / moved / ran, the sun so far, a calm "now" over the last 20 minutes). Nothing on the page is scripted,
+so a changed scenario changes the video (`backend/tests/test_video.py::test_changing_a_day_changes_the_video`). No kW in captions.
 
 ## Scenario rule
 Only the world is simulated. Scenario files hold inputs only (routine, load times, start temperatures, weather, prices), never

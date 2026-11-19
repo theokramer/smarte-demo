@@ -1,4 +1,5 @@
-"""SmartE backend (docs/SPEC.md §6): REST `/v1`, live WebSockets, demo control, and the Director at `/director`.
+"""SmartE backend (docs/SPEC.md §6): REST `/v1`, live WebSockets, demo control, the Director at `/director` and the
+video page at `/video`.
 
 Run:  python -m smarte_backend                 (demo mode, simulated Arduino, http://localhost:8000)
       python -m smarte_backend --port auto     (the real Arduino on USB)
@@ -19,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from smarte.config import load_config
 
-from . import views
+from . import video, views
 from .db import DEMO_HOME_ID, Appliance, DailySavings, Home, PushToken, home_dict, make_db
 from .push import Pusher
 from .session import INJECT, DemoSession
@@ -28,6 +29,7 @@ STATIC = Path(__file__).parent / "static"
 ROOT = Path(__file__).resolve().parents[2]
 DEMO_TOKEN = "smarte-demo-token"
 STREAM_EVERY_S = 0.5          # ≤ 2 frames per second (§6.3)
+VIDEO_EVERY_S = 0.2           # the video page follows every decision (the engine makes 4 a second)
 
 
 # ---------- request bodies ----------
@@ -156,6 +158,10 @@ def create_app(session: Optional[DemoSession] = None, db_url: Optional[str] = No
     @app.get("/director", response_class=HTMLResponse, include_in_schema=False)
     def director():
         return (STATIC / "director.html").read_text(encoding="utf-8")
+
+    @app.get("/video", response_class=HTMLResponse, include_in_schema=False)
+    def video_page():
+        return (STATIC / "video.html").read_text(encoding="utf-8")
 
     # ----- auth -----
     @app.post("/v1/auth/demo")
@@ -342,6 +348,27 @@ def create_app(session: Optional[DemoSession] = None, db_url: Optional[str] = No
     def demo_state():
         return {"frame": views.frame(session), "stories": session.stories[-30:], "scenarios": views.scenarios(session),
                 "inject": list(INJECT), "push": app.state.pusher.sent[-10:]}
+
+    @app.get("/v1/demo/video")
+    def demo_video():
+        """Everything the video page shows right now (the page itself listens to /v1/demo/video/stream)."""
+        return video.video(session)
+
+    @app.websocket("/v1/demo/video/stream")
+    async def video_stream(ws: WebSocket):
+        await ws.accept()
+        sent = None
+        try:
+            while True:
+                mark = (session.version, session.status.state, session.status.scenario)
+                if mark != sent:
+                    sent = mark
+                    with session.lock:
+                        out = video.video(session)
+                    await ws.send_json(out)
+                await asyncio.sleep(VIDEO_EVERY_S)
+        except (WebSocketDisconnect, RuntimeError):
+            return
 
     async def stream(ws: WebSocket) -> None:
         await ws.accept()
