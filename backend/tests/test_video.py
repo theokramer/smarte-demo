@@ -82,8 +82,14 @@ def test_the_caption_says_what_the_house_does_with_its_power(env):
     v = at(c, s, "10:00")
     assert v["now"]["title"] == "SUNSHINE CHARGES THE CAR" and v["flows"]["to_car"] > 0.5
     assert next(x for x in v["chips"] if x["id"] == "car")["tone"] == "sun"
+    car = v["car"]                                             # the battery under the machines
+    assert (car["state"], car["tone"], car["start"]) == ("charging", "sun", 0.45) and car["soc"] > 0.45
+    assert car["keep"] == 0.5                                  # this home keeps half for the next trip
+    full = at(c, s, "16:00")["car"]
+    assert full["state"] == "idle" and full["soc"] > 0.65 and full["start"] == 0.45     # what the day added stays visible
     v = at(c, s, "19:00")                                      # dinner, the expensive hours
     assert v["now"]["title"] == "THE CAR POWERS THE HOUSE" and v["now"]["kind"] == "car"
+    assert (v["car"]["state"], v["car"]["tone"]) == ("powering", "car") and v["car"]["soc"] < full["soc"]
     assert any(a <= 19 * 60 < b for a, b in v["strip"]["pricey"])
     v = at(c, s, "23:59")
     s.advance(5)                                               # midnight: the day is over, and it is still that day
@@ -127,6 +133,33 @@ def test_the_sun_is_weak_in_the_morning_and_clouds_come_from_what_the_panels_get
     assert c.get("/v1/demo/video").json()["sun"]["cloud"] > 0.6
     v = at(c, s, "23:00")
     assert v["sun"]["cloud"] is None and v["phase"] == "night"
+
+
+def test_the_videos_day_is_the_cloudy_day_with_a_grey_evening_and_a_car_that_keeps_a_fifth(env):
+    """`make video` starts demo-day-de-evening: the cloudy Saturday, clouds again from 17:00 with one gap, and the car
+    keeps 20 % instead of half. The washer still waits for the new forecast, and the house leans on the car more."""
+    c, s = env
+    start(c, "demo-day-de-evening")
+    v = at(c, s, "06:30")
+    assert v["title"] == "Cloudy Saturday, grey evening"
+    assert v["car"]["keep"] == 0.2 and v["car"]["start"] == 0.45
+    assert v["now"]["title"] == "THE CAR POWERS THE HOUSE" and v["car"]["state"] == "powering"   # a grey, pricey morning
+    assert machine(v, "Washer")["planned"] == "12:00"
+    morning = at(c, s, "11:30")
+    w = machine(morning, "Washer")
+    assert (w["planned"], w["moved_from"], w["why"]) == ("14:00", "12:00", "new forecast")
+    assert morning["car"]["soc"] < 0.40                        # the grey morning came out of the car
+    v = at(c, s, "14:30")
+    assert machine(v, "Washer")["state"] == "running" and machine(v, "Washer")["on_sun"] and v["sun"]["cloud"] == 0
+    v = at(c, s, "17:45")                                      # thick clouds: next to no sun
+    assert v["sun"]["cloud"] > 0.9 and v["now"]["title"] == "THE CAR POWERS THE HOUSE"
+    v = at(c, s, "18:25")                                      # the one gap in them
+    assert v["sun"]["cloud"] == 0 and v["now"]["key"] in ("sun", "car_sun")
+    evening = at(c, s, "19:30")
+    assert evening["sun"]["cloud"] > 0.9 and evening["car"]["state"] == "powering"
+    v = at(c, s, "23:55")
+    assert 0.2 < v["car"]["soc"] < evening["car"]["soc"]       # it gave all evening, and never its last fifth
+    assert machine(v, "Dishwasher")["tomorrow"]                # the dishwasher still waits for tomorrow's sun
 
 
 def test_changing_a_day_changes_the_video(tmp_path):

@@ -47,7 +47,8 @@ SCHEMA = {
     # what the machines are like and when they have to be done (never when they run: the engine decides that)
     "machines": "machine settings",
     "hot_water": [{"at": None, "kwh": None}],      # when people shower
-    "car": {"battery_kwh": None},
+    # `keep_percent`: the least the car keeps, for the next trip and as a reserve; the house never takes it lower
+    "car": {"battery_kwh": None, "keep_percent": None},
     "start_state": {"ev_soc": None, "tank_c": None, "t_in": None},
     "chapters": [{"at": None, "title": None}],
 }
@@ -271,6 +272,11 @@ def _overrides(raw: dict) -> dict:
     s = raw.get("start_state", {})
     if "battery_kwh" in raw.get("car", {}):
         out.setdefault("ev", {})["capacity_kwh"] = raw["car"]["battery_kwh"]
+    if "keep_percent" in raw.get("car", {}):
+        keep = float(raw["car"]["keep_percent"])
+        if not 0 <= keep <= 100:
+            raise ScenarioError("car.keep_percent: a share of the battery, 0 to 100")
+        out.setdefault("ev", {}).update(reserve_soc=keep / 100, needed_soc_at_departure=keep / 100)
     if "ev_soc" in s:
         out.setdefault("ev", {})["start_soc"] = s["ev_soc"]
     if "tank_c" in s:

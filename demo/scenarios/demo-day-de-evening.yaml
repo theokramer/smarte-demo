@@ -1,0 +1,40 @@
+# The cloudy Saturday in Potsdam (demo-day-de-cloudy.yaml) with two things changed, for the video screen (`make video`):
+#   * the evening is grey too: clouds from 17:00, half an hour of sun at 18:00, clouds again until dark
+#   * the car keeps 20 % (the home's own setting keeps half for the next trip), so the house can lean on it more
+# So the sun only shines 09:30-10:00, 14:00-17:00 and 18:00-18:30, and the weather service still gets it wrong: in the
+# morning it promises sun from 12:00, at 11:00 it says the clouds stay until 14:00.
+# Inputs only: the world is scripted, the house decides for itself (docs/SPEC.md §8.4).
+title: Cloudy Saturday, grey evening
+subtitle: the cloudy day with clouds again from 17:00 (one gap) and a car that keeps 20 %
+date: 2026-06-27
+market: DE
+seconds_per_day: 90         # 1 day = 1.5 min (--day-seconds changes it)
+start: "05:30"
+sun:
+  curve: clear_sky
+  peak_kw: 6.0
+  clouds:                   # forecast: true = the weather service sees it all day · forecast_from = only from then on
+    - {at: "05:00", minutes: 270, factor: 0.12, forecast: true}             # 05:00-09:30 grey
+    - {at: "10:00", minutes: 120, factor: 0.12, forecast: true}             # 10:00-12:00 grey again
+    - {at: "12:00", minutes: 120, factor: 0.12, forecast_from: "11:00"}     # it stays grey until 14:00: forecast only from 11:00
+    - {at: "17:00", minutes: 60, factor: 0.02, forecast: true}              # 17:00-18:00 thick clouds
+    - {at: "18:30", minutes: 210, factor: 0.02, forecast: true}             # 18:30-22:00 and again, after half an hour of sun
+temperature: {min: 12, max: 21}
+prices:
+  import: dynamic_typical_summer
+  export: eeg_fixed
+routine:
+  weekend: {wake: "07:00", sleep: "23:00"}
+car: {keep_percent: 20}     # it never goes below 20 %: not for the house, and the next trip needs it
+start_state: {ev_soc: 0.45, tank_c: 48, t_in: 20.5}
+chapters:
+  - {at: "05:30", title: "Night — the family is asleep"}
+  - {at: "07:00", title: "A grey morning, sun forecast from 12:00"}
+  - {at: "09:30", title: "The sun peeks out for half an hour"}
+  - {at: "10:00", title: "Clouds again"}
+  - {at: "11:00", title: "New forecast: the clouds stay until 14:00"}
+  - {at: "14:00", title: "The sky clears"}
+  - {at: "17:00", title: "Thick clouds for the evening"}
+  - {at: "18:00", title: "Half an hour of sun"}
+  - {at: "18:30", title: "Dinner under clouds, and power gets expensive"}
+  - {at: "22:00", title: "The day ends"}

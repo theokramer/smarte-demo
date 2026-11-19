@@ -74,7 +74,8 @@ python -m smarte run --scenario demo/scenarios/demo-day-de.yaml --open   # the s
 python -m smarte run --demo --replay 2026-06-20 --open                   # a real past day (Open-Meteo + aWATTar history)
 make rehearse                                         # the demo day's stories, must show 12 of 12 types
 make demo                                             # backend + Director (http://localhost:8000/director) + iOS app
-make video DAY=cloudy SECONDS=240                     # backend + the video split screen (http://localhost:8000/video)
+make video SECONDS=240                                # backend + the video split screen (http://localhost:8000/video);
+                                                      # its day: demo-day-de-evening (DAY=sunny|cloudy|… for another)
 make live                                             # backend in live mode: real clock, Open-Meteo, aWATTar, photo sensor A0 = the sun
 ```
 
@@ -95,7 +96,12 @@ something real happens. Keep it that way: `backend/tests/test_api.py::test_a_dem
 
 ## Video page rule
 `/video` (1920 × 1080) has little on it, on purpose: left two thirds sky + sun + clouds + the place for the house film + one
-caption (one word coloured), right third the clock + the machines in the order they run, with a dot for where the day is.
+caption (one word coloured), right third the clock + the machines in the order they run, with a dot for where the day is,
+and the car's battery (dim = this morning's charge, bright = what today added, a line at what it keeps). At most three
+clouds plus one on the sun; they close over it only when almost no sun gets through. The video's own day is
+`demo/scenarios/demo-day-de-evening.yaml` = the cloudy day (washer waits 12:00 → 14:00) + clouds again from 17:00 + a car
+that keeps 20 %. Change that file for the video; the two Director days (`demo-day-de*.yaml`) are pinned by tests and the
+calm rule. For the video, change scenario inputs, not the engine (the user asked for that on 2026-11-19).
 The user found a fuller version overwhelming (no chart, no chips, no car/grid drawings, no date or savings): add nothing
 without asking. It shows only what the engine says: `video.py` reads the decision and the plan, `watch.py` remembers the day
 (each machine's planned / moved / ran, the sun so far, a calm "now" over the last 20 minutes). Nothing on the page is scripted,

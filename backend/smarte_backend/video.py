@@ -211,6 +211,19 @@ def chips(s: DemoSession) -> list[dict]:
     return out
 
 
+def car(s: DemoSession) -> dict:
+    """How full the car is, how full it was this morning, and what it does (charging | powering | away | idle).
+    `tone`: where the power comes from or goes: sun, grid, car (it powers the house), quiet.
+    `keep`: the level the house never takes it below (the engine's own floor: the reserve, or what the next trip needs)."""
+    r, w = s.runner, s.watch
+    d, ev = r.last_decision, r.cfg.ev
+    code = w.code("car", "idle") if d.car_home else "away"
+    state = {"sun": "charging", "grid": "charging", "grid_free": "charging", "discharge": "powering", "away": "away"}.get(code, "idle")
+    tone = {"sun": "sun", "grid_free": "sun", "grid": "grid", "discharge": "car"}.get(code, "quiet")
+    return {"home": d.car_home, "soc": _r(d.ev_soc, 3), "start": _r(w.car_start if w.car_start is not None else d.ev_soc, 3),
+            "keep": _r(max(ev.reserve_soc, ev.needed_soc_at_departure), 3), "state": state, "tone": tone}
+
+
 # ---------- the day strip ----------
 
 def strip(s: DemoSession, day0: datetime) -> dict:
@@ -280,7 +293,7 @@ def video(s: DemoSession) -> dict:
         "strip": strip(s, day0),
         "flows": views.flows(d),
         "people": {"home": d.home, "awake": d.awake},
-        "car": {"home": d.car_home, "soc": _r(d.ev_soc, 3)} if cfg.ev else None,
+        "car": car(s) if cfg.ev else None,
         "saved": {"amount": _r(t.saved) if t else 0.0, "text": money(cfg, t.saved if t else 0.0, "en")},
         "scenarios": views.scenarios(s),
     }

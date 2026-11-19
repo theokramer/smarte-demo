@@ -48,30 +48,31 @@ body.quiet { cursor: none; }
 
 /* ---- the right third ---- */
 #panel { position: absolute; left: 1280px; top: 0; width: 640px; height: 1080px; }
-#clock { position: absolute; left: 135px; top: 46px; width: 370px; height: 370px; }
-#digital { position: absolute; left: 0; right: 0; top: 428px; text-align: center; font: 700 122px/1 var(--num);
+#clock { position: absolute; left: 150px; top: 38px; width: 340px; height: 340px; }
+#digital { position: absolute; left: 0; right: 0; top: 386px; text-align: center; font: 700 110px/1 var(--num);
   letter-spacing: .01em; font-variant-numeric: tabular-nums; }
-#list { position: absolute; left: 64px; right: 64px; top: 584px; height: 440px; }
+#list { position: absolute; left: 64px; right: 64px; top: 518px; height: 364px; }
 #rail, #railDone { position: absolute; left: 33px; width: 2px; border-radius: 1px; background: var(--faint); }
 #railDone { background: var(--ink); opacity: .8; }
 #dot { position: absolute; left: 25px; top: -9px; width: 18px; height: 18px; border-radius: 50%; background: var(--sun);
   box-shadow: 0 0 0 6px rgba(255,200,61,.22), 0 0 22px rgba(255,200,61,.8); z-index: 1; transition: opacity .4s; }
-.row { position: absolute; left: 0; right: 0; top: 0; height: 124px; transition: transform .9s cubic-bezier(.6,0,.2,1), opacity .6s; }
-.row .node { position: absolute; left: 0; top: 28px; width: 68px; height: 68px; border-radius: 50%; display: grid; place-items: center;
+.row { position: absolute; left: 0; right: 0; top: 0; height: 108px; transition: transform .9s cubic-bezier(.6,0,.2,1), opacity .6s; }
+.row .node { position: absolute; left: 0; top: 20px; width: 68px; height: 68px; border-radius: 50%; display: grid; place-items: center;
   background: #1a2233; box-shadow: inset 0 0 0 2px rgba(247,245,236,.5); z-index: 2;
   transition: background .5s, color .5s, box-shadow .5s; }
 .row .node svg { width: 36px; height: 36px; }
 .row .node .ok { display: none; }
-.row .nm { position: absolute; left: 94px; top: 47px; font: 600 34px/42px var(--text); }
-.row .tm { position: absolute; right: 0; top: 36px; font: 700 50px/52px var(--num); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.row .nm { position: absolute; left: 94px; top: 39px; font: 600 34px/42px var(--text); }
+.row .tm { position: absolute; right: 0; top: 28px; font: 700 50px/52px var(--num); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .row .tm small { font: 500 23px/1 var(--text); color: var(--dim); margin-right: 12px; letter-spacing: 0; }
 .row .tm s { font-size: 32px; color: var(--dim); text-decoration-thickness: 2.5px; margin-right: 14px; }
-.row .bar { position: absolute; left: 94px; right: 0; top: 96px; height: 5px; border-radius: 3px; background: var(--faint); opacity: 0; transition: opacity .5s; }
+.row .bar { position: absolute; left: 94px; right: 0; top: 88px; height: 5px; border-radius: 3px; background: var(--faint); opacity: 0; transition: opacity .5s; }
 .row .bar div { height: 100%; width: 0; border-radius: 3px; background: var(--tone, var(--sun)); }
 .row.moved .tm { color: var(--sun); }
 .row.moved .tm s { color: var(--dim); }
 .row.s-running { --tone: var(--sun); }
 .row.s-running.bought { --tone: var(--grid); }
+.row.s-running.bycar { --tone: var(--car); }
 .row.s-running .node { background: var(--tone); color: #10131c; box-shadow: 0 0 0 8px color-mix(in srgb, var(--tone) 22%, transparent); }
 .row.s-running .tm { color: var(--tone); }
 .row.s-running .tm small { color: var(--tone); opacity: .85; }
@@ -81,10 +82,25 @@ body.quiet { cursor: none; }
 .row.s-done .node { color: rgba(247,245,236,.7); box-shadow: inset 0 0 0 2px rgba(247,245,236,.25); }
 .row.s-done .node .ic { display: none; }
 .row.s-done .node .ok { display: block; }
-.row.s-done .tm { font: 600 30px/42px var(--text); top: 47px; }
+.row.s-done .tm { font: 600 30px/42px var(--text); top: 39px; }
 .row.tomorrow .node { color: rgba(247,245,236,.5); box-shadow: inset 0 0 0 2px rgba(247,245,236,.25); }
 .row.flash .tm { animation: flash 2.8s ease-out; }
 .row.flash .node { animation: flashnode 2.8s ease-out; }
+/* the car: a battery under the machines. Dim = what was in it this morning, bright = what today added. */
+#car { left: 64px; right: 64px; top: 906px; height: 112px; --tone: var(--ink); }
+#car .bar { opacity: 1; top: 88px; height: 10px; border-radius: 5px; overflow: hidden; }
+#car .keep { position: absolute; left: 94px; right: 0; top: 88px; height: 10px; }
+#car .keep i { position: absolute; top: -5px; width: 2px; height: 20px; margin-left: -1px; border-radius: 1px; background: var(--ink); opacity: .85;
+  transition: left .6s; }
+#car .keep span { position: absolute; top: 21px; transform: translateX(-50%); font: 500 18px/1 var(--text); color: var(--dim); white-space: nowrap;
+  transition: left .6s; }
+#car .bar div { position: absolute; top: 0; left: 0; border-radius: 0; transition: width .6s linear, left .6s linear, background .6s; }
+#car .bar .base { background: rgba(247,245,236,.42); }
+#car .bar .gain { background: var(--ink); }
+#car.on .bar .gain { background: var(--tone); }
+#car.on .node { background: var(--tone); color: #10131c; box-shadow: 0 0 0 8px color-mix(in srgb, var(--tone) 22%, transparent); }
+#car.on .tm, #car.on .tm small { color: var(--tone); }
+#car.away .nm, #car.away .tm, #car.away .bar, #car.away .keep { opacity: .45; }
 @keyframes flash { 0%, 50% { text-shadow: 0 0 26px rgba(255,200,61,.95); transform: scale(1.1); transform-origin: right center; } }
 @keyframes flashnode { 0%, 50% { background: var(--sun); color: #10131c; } }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -134,6 +150,12 @@ body.quiet #controls { opacity: 0; pointer-events: none; }
     </svg>
     <div id="digital">--:--</div>
     <div id="list"><div id="rail"></div><div id="railDone"></div><div id="dot"></div></div>
+    <div id="car" class="row">
+      <div class="node"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13.5l1.8-4.6A2.5 2.5 0 0 1 7.1 7.3h9.8a2.5 2.5 0 0 1 2.3 1.6L21 13.5v4.2h-2M5 17.7H3v-4.2h18M8 17.7h8"/><circle cx="6.5" cy="17.7" r="1.5"/><circle cx="17.5" cy="17.7" r="1.5"/></svg></div>
+      <div class="nm">Car</div><div class="tm"></div>
+      <div class="bar"><div class="base"></div><div class="gain"></div></div>
+      <div class="keep"><i></i><span></span></div>
+    </div>
   </aside>
 </div>
 
@@ -155,7 +177,7 @@ const $ = id => document.getElementById(id);
 const W = 1920, H = 1080, LW = 1280, GROUND = 800;
 const SLOT = { x: 210, y: 316, w: 860, h: 484 };
 const TONE = { sun: "#FFC83D", grid: "#FF7A59", car: "#7DBDFF", price: "#FF7A59", home: "#8FE0A8", time: "#F7F5EC", money: "#8FE0A8" };
-const ROW = 124, STUB = 56, NODE = 34, GAP = 9;   // the list: row height, rail above and below, node radius, dot to node
+const ROW = 108, STUB = 40, NODE = 34, GAP = 9;   // the list: row height, rail above and below, node radius, dot to node
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const lerp = (a, b, t) => a + (b - a) * t;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -214,7 +236,7 @@ function onMessage(v) {
   if (!$("picker").dataset.open) $("picker").classList.remove("show");
   if (v.sun.cloud != null) cloudWant = v.sun.cloud;
   else if (v.phase === "night") cloudWant = 0;
-  renderList(v); renderTitle(v); stories(v); renderLine();
+  renderList(v); renderCar(v); renderTitle(v); stories(v); renderLine();
   document.querySelectorAll("[data-speed]").forEach(b => b.classList.toggle("on", Number(b.dataset.speed) === v.speed_x));
   $("bPlay").textContent = v.state === "playing" ? "Pause" : v.state === "finished" ? "Day over" : "Play";
   $("cState").textContent = `${v.title || v.scenario} · ${v.state}`;
@@ -236,13 +258,14 @@ function buildRows(v) {
 function renderList(v) {
   const when = m => m.start_min ?? m.planned_min ?? 1e6;
   const order = v.machines.filter(m => m.state !== "none").sort((a, b) => when(a) - when(b));
-  const top = STUB + (372 - order.length * ROW) / 2 - (ROW / 2 - NODE);     // fewer machines: still in the middle
+  const top = STUB + (3 - order.length) * ROW / 2 - (ROW / 2 - NODE);     // fewer machines: still in the middle
   anchors = [];
   for (const m of v.machines) {
     const el = rowEls[m.name]; if (!el) continue;
     const i = order.indexOf(m), moved = m.moved_from && !m.tomorrow && (m.state === "planned" || m.state === "waiting");
     el.className = `row s-${m.state}` + (m.tomorrow ? " tomorrow" : "") + (moved ? " moved" : "")
-      + (m.state === "running" && m.on_sun === false ? " bought" : "") + (el.classList.contains("flash") ? " flash" : "");
+      + (m.state === "running" && m.on_sun === false ? (v.car && v.car.state === "powering" ? " bycar" : " bought") : "")
+      + (el.classList.contains("flash") ? " flash" : "");
     el.style.opacity = i < 0 ? 0 : 1;
     if (i < 0) continue;
     el.style.transform = `translateY(${top + i * ROW}px)`;
@@ -274,6 +297,26 @@ function renderList(v) {
   $("rail").style.top = first + "px"; $("rail").style.height = Math.max(0, last - first) + "px";
   $("railDone").style.top = first + "px";
   $("dot").style.display = $("rail").style.display = $("railDone").style.display = order.length ? "" : "none";
+}
+// the car's battery: dim up to this morning's level, bright for what the day added, coloured while power flows
+function renderCar(v) {
+  const el = $("car"), c = v.car;
+  el.style.opacity = c ? 1 : 0;
+  if (!c) return;
+  const on = c.state === "charging" || c.state === "powering";
+  el.className = "row" + (on ? " on" : "") + (c.state === "away" ? " away" : "");
+  el.style.setProperty("--tone", TONE[c.tone] || "#F7F5EC");
+  const word = { charging: "charging", powering: "powering the house", away: "away" }[c.state];
+  const tm = (word ? `<small>${word}</small>` : "") + Math.round(c.soc * 100) + "%", t = el.querySelector(".tm");
+  if (t.dataset.v !== tm) { t.innerHTML = tm; t.dataset.v = tm; }
+  const base = Math.min(c.start, c.soc), gain = Math.max(0, c.soc - c.start);
+  el.querySelector(".base").style.width = base * 100 + "%";
+  el.querySelector(".gain").style.left = base * 100 + "%"; el.querySelector(".gain").style.width = gain * 100 + "%";
+  // the line it never goes below
+  const k = el.querySelector(".keep"), pct = Math.round(c.keep * 100);
+  k.style.display = c.keep > 0 ? "" : "none";
+  k.querySelector("i").style.left = k.querySelector("span").style.left = c.keep * 100 + "%";
+  if (k.querySelector("span").textContent !== `keeps ${pct}%`) k.querySelector("span").textContent = `keeps ${pct}%`;
 }
 // [y, hidden] of the dot at minute m
 function dotY(m) {
@@ -362,8 +405,9 @@ function makeCloud(seed, tone) {
 }
 const TONES = { day: ["#ffffff", "#e7eef6"], grey: ["#dfe4eb", "#a9b3c1"], night: ["#3b4565", "#232a45"], dusk: ["#ffeeda", "#f3b9a2"] };
 const CLOUDS = [11, 23, 37, 41, 59, 67, 73].map(seed => Object.fromEntries(Object.entries(TONES).map(([k, t]) => [k, makeCloud(seed, t)])));
-// where each one drifts: x start, y, size, speed, and from how much cover on it is there
-const FIELD = [[40, 52, .7, 8, .12], [520, 28, .56, 6, .3], [900, 70, .8, 10, .2], [300, 150, .6, 7, .5], [760, 176, .66, 9, .6], [1080, 196, .5, 5, .72]];
+// where each one drifts: x start, y, size, speed, and from how much cover on it is there. Three at most: a grey sky
+// still gives the house some sun, and the picture has to say so too.
+const FIELD = [[60, 64, .6, 7, .3], [640, 36, .48, 5, .55], [1000, 132, .54, 8, .8]];
 const moon = (() => { const c = document.createElement("canvas"); c.width = c.height = 120; const g = c.getContext("2d");
   g.fillStyle = "#f4f0de"; g.beginPath(); g.arc(60, 60, 34, 0, 6.3); g.fill();
   g.globalCompositeOperation = "destination-out"; g.beginPath(); g.arc(76, 50, 30, 0, 6.3); g.fill(); return c; })();
@@ -380,7 +424,7 @@ function clearAt(m) {                           // the clear-sky sun at this min
 }
 function drawCloud(set, x, y, scale, alpha, u, cover) {
   if (alpha <= .01) return;
-  const day = smooth(-.12, .12, u), dusk = (1 - Math.abs(clamp(u / .22, -1, 1))) * .8, grey = smooth(.45, .95, cover);
+  const day = smooth(-.12, .12, u), dusk = (1 - Math.abs(clamp(u / .22, -1, 1))) * .8, grey = smooth(.6, 1, cover) * .55;
   const put = (img, a) => { if (a > .01) { sky.globalAlpha = a; sky.drawImage(img, x, y, 600 * scale, 220 * scale); } };
   put(set.night, alpha * (1 - day) * .8);
   put(set.day, alpha * day * (1 - grey) * (1 - dusk));
@@ -421,7 +465,7 @@ function draw(now) {
   let [c0, c1, c2] = skyAt(u);
   const glow = (1 - smooth(0, .3, Math.abs(u))) * (evening ? 1 : .55);
   c1 = mix(c1, hex(evening ? "#b0608f" : "#c78aa4"), glow * .3); c2 = mix(c2, hex(evening ? "#f0672f" : "#f9a98a"), glow * .45);
-  const dayness = smooth(-.1, .25, u), g = cover * .62 * dayness;
+  const dayness = smooth(-.1, .25, u), g = (cover * .36 + smooth(.9, .97, cover) * .22) * dayness;
   c0 = mix(c0, hex("#76849a"), g); c1 = mix(c1, hex("#97a3b4"), g); c2 = mix(c2, hex("#c2cad3"), g);
   const grad = sky.createLinearGradient(0, 0, 0, GROUND + 20);
   grad.addColorStop(0, rgb(c0)); grad.addColorStop(.55, rgb(c1)); grad.addColorStop(1, rgb(c2));
@@ -439,7 +483,7 @@ function draw(now) {
   const [sx, sy] = sunXY(clamp(p, -.04, 1.04));
   if (p > -.04 && p < 1.04) {
     // weak in the morning and evening (more see-through, redder), strong at noon, dimmer behind clouds
-    const st = clamp(strength), disc = (.34 + .66 * st) * (1 - .4 * cover), halo = (.25 + .75 * st) * (1 - .78 * cover);
+    const st = clamp(strength), disc = (.34 + .66 * st) * (1 - .4 * cover), halo = (.25 + .75 * st) * (1 - .78 * cover) * (1 - .8 * smooth(.9, .97, cover));
     const core = mix(hex("#ff8a3c"), hex("#ffcf45"), smooth(0, .55, st)), hot = mix(hex("#ffc58f"), hex("#fff1c4"), smooth(0, .6, st));
     let rg = sky.createRadialGradient(sx, sy, 30, sx, sy, 560);
     for (const [at, a] of [[0, .62], [.08, .36], [.2, .17], [.4, .07], [.65, .02], [1, 0]]) rg.addColorStop(at, rgb(at < .12 ? hot : core, a * halo));
@@ -448,15 +492,17 @@ function draw(now) {
     rg.addColorStop(0, rgb(hot, disc)); rg.addColorStop(.55, rgb(mix(hot, core, .6), disc)); rg.addColorStop(1, rgb(core, disc));
     sky.fillStyle = rg; sky.beginPath(); sky.arc(sx, sy, 60, 0, 6.3); sky.fill();
   }
-  // clouds across the sky, more of them the less sun gets through; two stay with the sun and slide over it
+  // a few clouds, more the less sun gets through. They thin out near the sun, and one stays with it and covers
+  // part of it, never all: the sun is dimmer behind clouds, but it is still there.
   FIELD.forEach(([x0, y, sc, sp, from], i) => {
-    const x = ((x0 + t * sp * .6) % (LW + 560)) - 440;
-    drawCloud(CLOUDS[i], x, y, sc, smooth(from - .1, from + .12, cover) * .96, u, cover);
+    const x = ((x0 + t * sp * .6) % (LW + 560)) - 440, near = Math.hypot(x + 300 * sc - sx, y + 110 * sc - sy);
+    drawCloud(CLOUDS[i], x, y, sc, smooth(from - .1, from + .12, cover) * smooth(170, 340, near) * .96, u, cover);
   });
+  // Only when next to nothing gets through (over 90 % missing) do the clouds close over it.
   if (p > -.04 && p < 1.04) {
-    const slide = smooth(.02, .7, cover), bob = Math.sin(t * .25) * 4;
-    drawCloud(CLOUDS[2], sx - 190 - 220 * (1 - slide) + bob, sy - 16 + 14 * (1 - slide), .62, smooth(.03, .22, cover) * .97, u, cover);
-    drawCloud(CLOUDS[6], sx - 150 + 200 * (1 - slide) - bob, sy - 78 - 16 * (1 - slide), .7, smooth(.3, .6, cover) * .96, u, cover);
+    const slide = smooth(.05, .75, cover), bob = Math.sin(t * .25) * 4, shut = smooth(.9, .97, cover);
+    drawCloud(CLOUDS[4], sx - 120 + 180 * (1 - shut) - bob, sy - 92, .62, shut * .97, u, cover);
+    drawCloud(CLOUDS[6], sx - 236 - 150 * (1 - slide) + 62 * shut + bob, sy - 26 + 10 * (1 - slide) - 8 * shut, .56 + .14 * shut, smooth(.05, .25, cover) * .97, u, cover);
   }
   // the land: a far hill and the ground the house stands on (the caption sits on it)
   const far = mix(hex("#0c1a22"), hex("#3d7550"), dayness), near = mix(hex("#081218"), hex("#1f4a33"), dayness), deep = mix(hex("#050b10"), hex("#0f271c"), dayness);

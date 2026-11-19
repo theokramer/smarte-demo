@@ -83,6 +83,7 @@ class Watch:
         self.lines: dict[str, Line] = {}
         self.sun: dict[datetime, list] = {}               # slot start -> [sum of kW, count]
         self.pricey: set[datetime] = set()                # slots that were expensive hours
+        self.car_start: Optional[float] = None            # how full the car was when this day began (0..1)
         self.key: Optional[str] = None                    # the calm "now"
         self._win: deque = deque()                        # (time, key, tags)
         self._on: set[str] = set()                        # side notes that hold right now
@@ -101,6 +102,7 @@ class Watch:
             self.day, self.first_seen = d.time.date(), d.time
             self.lines = {a.name: Line(a.name) for a in self.cfg.appliances}
             self.sun, self.pricey = {}, set()
+            self.car_start = d.ev_soc
         slot = floor_slot(d.time)
         acc = self.sun.setdefault(slot, [0.0, 0])
         acc[0] += d.solar_kw

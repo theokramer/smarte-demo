@@ -225,6 +225,27 @@ A 90-second day showed 12 to 14 big captions, and the app's Today screen rewrote
   "done" after. A dot travels down the line between them: where the day is. Gone: the drawn car and grid pole, the power
   dots, the icon next to the caption, the date, "saved today", the sun chart with forecast and pricey hours, and the
   car / heat pump / hot water chips. The message still carries that data (`strip`, `chips`, `flows`, `saved`).
+- Under the machines: the car's battery. A bar and a percentage; the dim part is what was in the car when the day began,
+  the bright part what the day added. While power flows the bright part and the number take the colour of where it comes
+  from or goes (sun gold, grid red, powering the house blue), with one word next to it ("charging", "powering the house").
+- The battery has a line at what the car keeps (`car.keep`: the engine's own floor, the larger of its reserve and what
+  the next trip needs), with "keeps 20%" under it. A machine that runs on the car's power is blue, not grid red.
+- The video has its own day, `demo-day-de-evening.yaml` (`make video` starts it): the cloudy Saturday with two inputs
+  changed. Clouds again from 17:00 (2 % of the sun gets through) with half an hour of sun at 18:00, and a car that keeps
+  20 % instead of half. Everything else is the cloudy day: the washer is planned for 12:00 and the 11:00 forecast moves
+  it to 14:00, the dishwasher waits for tomorrow's sun. The house now leans on the car in the grey morning (45 → 37 %),
+  the afternoon sun puts a little back (40 %), and the grey evening runs on it (36 % at midnight).
+  The two Director days were left alone: their stories are pinned by tests and the calm rule (this day has nine
+  headline moments).
+  Tried and taken out again, both mine and both confusing in the video: building this day on the sunny Saturday (the
+  washer then simply runs at 12:00), and a dishwasher that has to be clean by 23:30 (the engine starts it at 21:30, the
+  last possible and cheapest start). A smaller car (40 kWh) would make the bar move more; the house only needs about
+  4 kWh on a summer evening, which is 7 % of this 60 kWh car. Not done: it wasn't asked for.
+- New scenario input `car.keep_percent`: the least the car keeps. It sets the home's `reserve_soc` and
+  `needed_soc_at_departure` (the house's floor is the larger of the two).
+- Clouds are kept few on purpose: at most three drift across the sky, they thin out near the sun, and one stays with the
+  sun and covers part of it. Only when over 90 % of the sun is missing do they close over it. A grey sky still gives the house some sun, and "running on sunshine" under a
+  sky full of clouds was hard to believe. How many there are still comes from `cloud_cover`.
 - Everything on it comes from the engine (`GET /v1/demo/video`, WebSocket `/v1/demo/video/stream`, 5 messages a second):
   the caption from the decision, the list from the plan, the sky from the sun the house really gets. Nothing is scripted
   on the page, so changing a scenario's inputs changes the video. It reads the same session that drives the Arduino, the

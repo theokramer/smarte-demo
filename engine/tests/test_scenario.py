@@ -94,6 +94,18 @@ def test_scenario_inputs_reach_the_house():
     assert sc.cfg.routine.weekend.wake.hour == 7
 
 
+def test_the_car_keeps_what_the_scenario_says(tmp_path):
+    """`car.keep_percent`: the least the car keeps (reserve and next trip). The house never takes it lower."""
+    sc = scenario(tmp_path, car={"battery_kwh": 40, "keep_percent": 20})
+    ev = sc.cfg.ev
+    assert (ev.capacity_kwh, ev.reserve_soc, ev.needed_soc_at_departure) == (40, 0.2, 0.2)
+    assert load_scenario(DAY).cfg.ev.needed_soc_at_departure == 0.5         # the home's own setting otherwise
+    with pytest.raises(ScenarioError, match="keep_percent"):
+        scenario(tmp_path, car={"keep_percent": 120})
+    evening = load_scenario(DAY.with_name("demo-day-de-evening.yaml"))      # the video's day uses it
+    assert evening.cfg.ev.reserve_soc == 0.2 and evening.cfg.ev.capacity_kwh == 60 and evening.title == "Cloudy Saturday, grey evening"
+
+
 def test_scripted_negative_hours_pay_nothing_and_only_on_that_day():
     sc = load_scenario(DAY)
     p, noon = sc.prices(), sc.start.replace(hour=13)

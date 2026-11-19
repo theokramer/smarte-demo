@@ -49,8 +49,9 @@ backend:
 live:
 	$(PY) -m smarte_backend --port auto --day live
 
-# the split screen for the demo video: DAY = sunny | cloudy | an imported day, SECONDS = real seconds per day
-DAY ?= sunny
+# the split screen for the demo video: DAY = demo-day-de-evening (the cloudy day with a grey evening) | sunny | cloudy | an imported
+# day, SECONDS = real seconds per day
+DAY ?= demo-day-de-evening
 SECONDS ?= 180
 video:
 	@echo "Video: http://localhost:8000/video (the day starts at once; R restarts it, Space pauses)"
