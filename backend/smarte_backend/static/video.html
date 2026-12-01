@@ -276,7 +276,7 @@ function renderList(v) {
     const t = el.querySelector(".tm");
     if (t.dataset.v !== tm) { t.innerHTML = tm; t.dataset.v = tm; }
     el.dataset.a = m.start_min ?? ""; el.dataset.b = m.end_min ?? "";
-    const key = `${m.moved_from}>${m.planned}`;                 // a new move: light it up once
+    const key = `${m.moved_from}>${m.moved_at_min}`;                 // a new move: light it up once
     if (moved && lastMove[m.name] !== key) {
       if (seenStories) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
       lastMove[m.name] = key;
@@ -343,7 +343,7 @@ function renderTitle(v) {
   t.classList.remove("swap"); void t.offsetWidth; t.classList.add("swap");
 }
 // the engine's headline decisions (cause → effect) take the second line for a few seconds, one at a time
-const HOLD_MS = 7000;
+const HOLD_MS = 4000, MIN_MS = 1500;     // a newer decision may take over after MIN_MS
 const calm = s => { s = s.toLowerCase().replace(/°c/g, "°C"); return s.charAt(0).toUpperCase() + s.slice(1); };
 function stories(v) {
   if (seenStories === null) {                   // joining a running day: only what just happened is news
@@ -353,11 +353,11 @@ function stories(v) {
     return;
   }
   for (const s of v.stories) if (!seenStories.has(s.id)) { seenStories.add(s.id); queue.push(s); }
-  queue = queue.slice(-3);
+  queue = queue.slice(-2);
 }
 function renderLine() {
   const el = $("line"), now = performance.now();
-  if (queue.length && now > lineUntil) {
+  if (queue.length && (now > lineUntil || now > lineUntil - HOLD_MS + MIN_MS)) {
     lineStory = queue.shift(); lineUntil = now + HOLD_MS;
     el.className = ""; void el.offsetWidth;
     el.style.setProperty("--tone", TONE[lineStory.kind] || "#F7F5EC");

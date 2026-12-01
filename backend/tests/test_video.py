@@ -199,6 +199,20 @@ def test_the_live_house_feeds_the_video_too(tmp_path):
         assert v["now"]["title"] in TITLES.values()
 
 
+def test_a_one_minute_day_keeps_its_rows_and_its_story(env):
+    """`make video`: 05:30 to midnight in 60 s is a decision every 4.6 minutes. No row may vanish between two of them."""
+    c, s = env
+    start(c, "demo-day-de-evening")
+    for _ in range(238):
+        s.runner.clock.advance(277)
+        s.tick()
+        if s.status.state != "playing":
+            break
+        v = video(s)
+        assert all(m["state"] != "none" for m in v["machines"]), v["clock"]
+    assert machine(video(s), "Washer")["start"][:2] == "14"
+
+
 def test_the_stream_sends_every_change(env):
     c, s = env
     with c.websocket_connect("/v1/demo/video/stream") as ws:

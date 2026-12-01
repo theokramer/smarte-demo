@@ -76,6 +76,7 @@ make rehearse                                         # the demo day's stories, 
 make demo                                             # backend + Director (http://localhost:8000/director) + iOS app
 make video SECONDS=240                                # backend + the video split screen (http://localhost:8000/video);
                                                       # its day: demo-day-de-evening (DAY=sunny|cloudy|… for another)
+bash start_video.command [day] [seconds]              # the same, double-click friendly (non-technical users; README top)
 make live                                             # backend in live mode: real clock, Open-Meteo, aWATTar, photo sensor A0 = the sun
 ```
 

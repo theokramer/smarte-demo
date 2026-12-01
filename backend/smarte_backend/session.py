@@ -26,6 +26,7 @@ from smarte.scenario import Scenario, load_scenario
 from smarte.story import StoryEvent
 from smarte.weather import SolarForecast
 
+from .place import SAVED, Place
 from .watch import Watch
 
 log = logging.getLogger(__name__)
@@ -86,12 +87,16 @@ class DemoSession:
     def __init__(self, port: Optional[str] = None, day_seconds: Optional[float] = None,
                  on_story: Optional[Callable[[StoryEvent], None]] = None, autostep: bool = True,
                  live_config: Optional[Path] = None, live_offline: bool = False, calibration: Optional[Path] = None,
-                 scenario_dir: Optional[Path] = None):
+                 scenario_dir: Optional[Path] = None, find_place: Optional[Callable[[], Place]] = None):
         """port: None = simulated Arduino, "auto" = find one, or a device path. autostep=False: tests call tick().
-        live_config: the home for live mode (default Germany). live_offline: live mode without downloads (tests).
+        live_config: the home for live mode (default Germany); find_place: asked at each live start instead, if no
+        live_config is given (where the demo is running). live_offline: live mode without downloads (tests).
         calibration: the photo sensor's dark/bright readings from `smarte hwtest` (default .cache/sensor_calibration.json)."""
         self.port_arg, self.day_seconds, self.on_story, self.autostep = port, day_seconds, on_story, autostep
         self.live_config, self.live_offline = Path(live_config or LIVE_CONFIG), live_offline
+        self.find_place = None if live_config else find_place
+        self.place_file = SAVED
+        self.place: Optional[Place] = None        # where the live house is, if find_place said
         self.scenario_dir = Path(scenario_dir) if scenario_dir else SCENARIO_DIR     # where imported days are looked for
         self.calibration = Path(calibration) if calibration else (CALIBRATION if CALIBRATION.exists() else ROOT / CALIBRATION)
         self.lock = threading.RLock()
@@ -146,8 +151,15 @@ class DemoSession:
         self.stop_thread()
         with self.lock:
             if key == LIVE:                     # the real world: real clock, real forecast and prices, the sensor is the sun
-                sc, cfg = None, load_config(self.live_config)
-                self._fc, pb = SolarForecast(cfg, offline=self.live_offline), PriceBook(cfg, offline=self.live_offline)
+                sc, cache = None, None
+                self.place = self.find_place() if self.find_place else None
+                if self.place:
+                    cfg = load_config(self.place.config, self.place.overrides)
+                    # a forecast kept for another place must never stand in for this one
+                    cache = Path(".cache") / f"live_{cfg.home.latitude:.2f}_{cfg.home.longitude:.2f}"
+                else:
+                    cfg = load_config(self.live_config)
+                self._fc, pb = SolarForecast(cfg, offline=self.live_offline, cache_dir=cache), PriceBook(cfg, offline=self.live_offline)
                 clock, sun_mode = RealClock(cfg.home.tz), "sensor"
                 self._base_speed, self._end = 1.0, None
             else:

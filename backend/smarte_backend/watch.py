@@ -132,7 +132,9 @@ class Watch:
                             "someone" if "someone" in text else "") if ln.state == "waiting" else ""
         elif job is not None and job.state == "done" and job.cycle == d.time.date():
             ln.state, ln.start, ln.end = "done", job.start, job.end
-        else:
+        elif ln.state != "planned" or not ((job is not None and job.state == "waiting") or a.after in self.lines
+                                           and self.lines[a.after].state == "planned"):
+            # (just loaded on a fast day: the plan made this very tick doesn't have it yet, the next one does)
             ln.state = "none"
 
     def _calm(self, d: Decision, plan: Plan) -> None:

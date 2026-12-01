@@ -20,10 +20,12 @@ from sqlalchemy.orm import Session
 
 from smarte.config import load_config
 
+from . import place as places
 from . import video, views
+from .inputs import inputs as live_inputs
 from .db import DEMO_HOME_ID, Appliance, DailySavings, Home, PushToken, home_dict, make_db
 from .push import Pusher
-from .session import INJECT, DemoSession
+from .session import INJECT, LIVE, DemoSession
 
 STATIC = Path(__file__).parent / "static"
 ROOT = Path(__file__).resolve().parents[2]
@@ -87,6 +89,12 @@ class NotificationsIn(BaseModel):
 class PushTokenIn(BaseModel):
     token: str
     platform: str = "ios"
+
+
+class LivePlace(BaseModel):
+    lat: float
+    lon: float
+    timezone: str
 
 
 class Control(BaseModel):
@@ -162,6 +170,28 @@ def create_app(session: Optional[DemoSession] = None, db_url: Optional[str] = No
     @app.get("/video", response_class=HTMLResponse, include_in_schema=False)
     def video_page():
         return (STATIC / "video.html").read_text(encoding="utf-8")
+
+    @app.get("/inputs", response_class=HTMLResponse, include_in_schema=False)
+    def inputs_page():
+        return (STATIC / "inputs.html").read_text(encoding="utf-8")
+
+    @app.get("/v1/live/inputs")
+    def get_live_inputs():
+        """What the live engine is being told right now and how fresh it is (read-only, for the page `/inputs`)."""
+        return live_inputs(session)
+
+    @app.post("/v1/live/place")
+    def set_live_place(body: LivePlace):
+        """This computer's location, from the button on `/inputs`. A running live house starts again there."""
+        if not demo_mode or session.find_place is None:
+            raise HTTPException(403, "the live home's place is fixed")
+        try:
+            places.save(places.check(body.lat, body.lon, body.timezone), session.place_file)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if session.live:
+            session.start(LIVE)
+        return live_inputs(session)
 
     # ----- auth -----
     @app.post("/v1/auth/demo")

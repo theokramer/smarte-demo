@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SmartE live</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #10131c; color: #F7F5EC; font: 16px/1.45 Inter, -apple-system, system-ui, sans-serif; padding: 28px 24px 48px; }
+main { max-width: 1180px; margin: 0 auto; }
+header { display: flex; justify-content: space-between; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+h1 { font-size: 26px; margin: 0; } h2 { font-size: 15px; font-weight: 500; color: #9aa0ae; margin: 0 0 6px; }
+.mute, .src { color: #9aa0ae; font-size: 14px; }
+.clock { font-size: 44px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+#now { margin: 26px 0 30px; } #nowBig { font-size: 34px; line-height: 1.2; font-weight: 600; }
+#locate { font: inherit; color: #F7F5EC; background: #2a2f3d; border: 0; border-radius: 8px; padding: 4px 10px; margin-left: 6px; cursor: pointer; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 48px; }
+.row { display: grid; grid-template-columns: 130px 1fr; gap: 16px; padding: 14px 0; border-top: 1px solid #2a2f3d; }
+.name { color: #9aa0ae; } .big { font-size: 26px; line-height: 1.15; font-weight: 600; font-variant-numeric: tabular-nums; }
+.src { overflow-wrap: anywhere; } .old .src, .none .src { color: #F2B45C; }
+.bar { height: 8px; border-radius: 4px; background: #2a2f3d; margin: 8px 0; overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: #F2C94C; transition: width .3s; }
+section { margin-top: 34px; }
+svg { display: block; width: 100%; height: auto; }
+.legend { display: flex; gap: 20px; flex-wrap: wrap; font-size: 14px; color: #c5c9d3; margin: 0 0 8px; }
+.legend i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 7px; vertical-align: middle; }
+ul { margin: 0; padding: 0; list-style: none; } li { padding: 9px 0; border-top: 1px solid #2a2f3d; }
+#msg { display: none; margin-bottom: 18px; font-size: 20px; color: #F2B45C; } #msg.on { display: block; }
+#rows.off { display: none; } #rows.dim { opacity: .35; }
+@media (max-width: 820px) { .cols { grid-template-columns: 1fr; gap: 28px 0; } .clock { text-align: left; } #nowBig { font-size: 26px; } }
+</style></head><body><main>
+<div id="msg" role="status"></div>
+<div id="rows" class="off">
+  <header>
+    <div><h1 id="place"></h1><div class="mute" id="where"></div><div class="mute" id="roof"></div><div class="mute"><span id="how"></span> <button id="locate" hidden>Use my exact location</button></div></div>
+    <div><div class="clock" id="clock"></div><div class="mute" id="date"></div></div>
+  </header>
+  <div id="now"><h2>What SmartE does right now</h2><div id="nowBig"></div><div class="mute" id="reason"></div></div>
+  <div class="cols">
+    <div><h2>What it knows</h2>
+      <div class="row" id="weather"><div class="name">Weather</div><div><div class="big" id="wBig"></div><div id="wMore"></div><div class="src" id="wSrc"></div></div></div>
+      <div class="row" id="price"><div class="name">Price</div><div><div class="big" id="pBig"></div><div id="pMore"></div><div class="src" id="pSrc"></div></div></div>
+      <div class="row" id="light"><div class="name">Photo sensor</div><div><div class="big" id="lBig"></div><div class="bar"><i id="lBar"></i></div><div id="lMore"></div><div class="src" id="lSrc"></div></div></div>
+      <div class="row"><div class="name">People</div><div><div class="big" id="hBig"></div><div class="src">from the routine in the settings</div></div></div>
+      <div class="row"><div class="name">House</div><div><div id="hMore"></div><div class="src">calculated by SmartE, not measured</div></div></div>
+    </div>
+    <div><h2>What it decides</h2><div id="devices"></div>
+      <div class="row"><div class="name">Power now</div><div id="power"></div></div>
+      <div class="row"><div class="name">Sent to board</div><div id="board"></div></div>
+    </div>
+  </div>
+  <section><h2 id="planTitle"></h2>
+    <div class="legend"><span><i style="background:#F2C94C"></i>forecast sun (kW)</span><span><i style="background:#7FB2FF"></i>house uses (kW)</span><span><i style="background:#F0816A"></i>price to buy</span><span><i style="background:#8FD3A6"></i>machine runs</span><span id="unk"></span></div>
+    <svg id="chart" viewBox="0 0 1180 300" role="img" aria-label="The next 36 hours"></svg>
+  </section>
+  <section class="cols"><div><h2>Its plan, in its own words</h2><ul id="notes"></ul></div><div><h2>What just happened</h2><ul id="events"></ul></div></section>
+</div></main>
+<script>
+const $ = id => document.getElementById(id), kw = x => x.toFixed(1) + " kW";
+const age = m => m == null ? "" : m < 1 ? " · asked just now" : ` · asked ${m} min ago`;
+const src = (id, x) => { $(id).className = "row " + x.state; return (x.note ? x.note + " · " : "") + x.source + age(x.age_min); };
+const calm = s => { s = s.toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); };
+function say(text, rows) { $("msg").textContent = text; $("msg").classList.toggle("on", !!text); $("rows").className = rows; }
+function make(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function list(id, items, empty) {
+  const key = JSON.stringify(items); if ($(id).dataset.k === key) return; $(id).dataset.k = key;
+  $(id).replaceChildren(...(items.length ? items.map(x => make("li", "", x)) : [make("li", "mute", empty)]));
+}
+function devices(ds) {
+  const key = JSON.stringify(ds); if ($("devices").dataset.k === key) return; $("devices").dataset.k = key;
+  $("devices").replaceChildren(...ds.map(d => { const r = make("div", "row"); r.append(make("div", "name", d.name), make("div", "", d.text)); return r; }));
+}
+function chart(p) {
+  const key = JSON.stringify(p); if ($("chart").dataset.k === key) return; $("chart").dataset.k = key;
+  const S = p.slots, n = S.length, L = 44, R = 1130, T = 14, B = 240, NS = "http://www.w3.org/2000/svg";
+  if (!n) return $("chart").replaceChildren();
+  const x = i => L + (R - L) * i / n;
+  const top = Math.max(2, ...S.map(s => Math.max(s.sun, s.use))) * 1.1;
+  const lo = Math.min(0, ...S.map(s => s.buy)), hi = Math.max(10, ...S.map(s => s.buy)) * 1.1;
+  const y = v => B - (B - T) * v / top, yp = v => B - (B - T) * (v - lo) / (hi - lo);
+  const out = [], add = (tag, a, text) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (text != null) e.textContent = text; out.push(e); };
+  const step = f => S.map((s, i) => `${i ? "L" : "M"}${x(i)},${f(s)}L${x(i + 1)},${f(s)}`).join("");
+  S.forEach((s, i) => { if (!s.sun_known || !s.price_known) add("rect", { x: x(i), y: T, width: x(1) - x(0) + .5, height: B - T, fill: "#1d2230" }); });
+  add("line", { x1: L, x2: R, y1: B, y2: B, stroke: "#3a4052" });
+  S.forEach((s, i) => { const hm = s.t.slice(4); if (/^(00|06|12|18):00$/.test(hm)) {
+    add("line", { x1: x(i), x2: x(i), y1: T, y2: B, stroke: "#2a2f3d" });
+    add("text", { x: x(i), y: B + 20, fill: "#9aa0ae", "font-size": 14, "text-anchor": "middle" }, hm === "00:00" ? s.t : hm); } });
+  for (const f of [.5, 1]) { const v = top / 1.1 * f, q = hi / 1.1 * f;
+    add("text", { x: L - 6, y: y(v) + 5, fill: "#9aa0ae", "font-size": 13, "text-anchor": "end" }, v.toFixed(1));
+    add("text", { x: R + 6, y: yp(q) + 5, fill: "#F0816A", "font-size": 13 }, q.toFixed(0) + (p.unit || " ct")); }
+  add("path", { d: `M${x(0)},${B}` + step(s => y(s.sun)).replace("M", "L") + `L${x(n)},${B}Z`, fill: "#F2C94C", opacity: .45 });
+  add("path", { d: step(s => y(s.use)), fill: "none", stroke: "#7FB2FF", "stroke-width": 2 });
+  add("path", { d: step(s => yp(s.buy)), fill: "none", stroke: "#F0816A", "stroke-width": 2 });
+  p.jobs.forEach(j => { const a = Math.max(0, j.from), w = Math.min(n, j.from + j.slots) - a; if (w <= 0) return;
+    add("rect", { x: x(a), y: B + 30, width: x(w) - x(0), height: 8, rx: 4, fill: "#8FD3A6" });
+    add("text", { x: x(a), y: B + 54, fill: "#8FD3A6", "font-size": 14 }, j.name); });
+  $("chart").replaceChildren(...out);
+  $("unk").textContent = S.every(s => s.sun_known && s.price_known) ? "" : "darker background: no forecast or price yet, another day's value stands in";
+}
+function show(v) {
+  if (!v.live) return say("Live mode isn't running. Choose Live in the Director.", "off");
+  say(v.stopped ? `The engine stopped at ${v.clock}. Check the board's USB cable, then restart the backend.` : "", v.stopped ? "dim" : "");
+  const w = v.weather, p = v.price, l = v.light, g = v.where, d = v.decision, f = v.power, h = v.house;
+  $("place").textContent = g.name; $("clock").textContent = v.clock; $("date").textContent = `${v.date} · ${v.zone}`;
+  $("where").textContent = `${g.country} · ${g.lat.toFixed(2)}° N, ${g.lon.toFixed(2)}° E`.replace(/(-[\d.]+)° N/, (_, n) => `${-n}° S`).replace(/(-[\d.]+)° E/, (_, n) => `${-n}° W`)
+    + (g.sunrise ? ` · sun up ${g.sunrise} to ${g.sunset}` : "");
+  $("roof").textContent = g.panels; $("how").textContent = locating || "Place: " + g.how; $("locate").hidden = !g.can_locate || g.exact;
+  $("nowBig").textContent = calm(d.cause) + (d.effect ? " → " + d.effect.toLowerCase() : ""); $("reason").textContent = d.reason;
+  $("wBig").textContent = `${w.temp_c.toFixed(1)} °C`;
+  $("wMore").textContent = (w.cloud == null ? "" : `${w.cloud} % clouds · `) + `forecast sun ${kw(w.sun_kw)}`;
+  $("wSrc").textContent = src("weather", w);
+  $("pBig").textContent = p.buy;
+  $("pMore").textContent = `to buy one kWh · selling pays ${p.sell}` + (p.exchange == null ? "" : ` · exchange ${p.exchange}`);
+  $("pSrc").textContent = src("price", p);
+  $("lBig").textContent = l.percent == null ? "No reading" : `${l.percent} % light`; $("lBar").style.width = (l.percent || 0) + "%";
+  $("lMore").textContent = (l.raw == null ? "" : `raw reading ${l.raw} · `) + `counted as ${kw(l.sun_kw)} of sun`;
+  $("lSrc").textContent = src("light", l);
+  $("hBig").textContent = calm(h.people);
+  $("hMore").textContent = `${h.indoor_c.toFixed(1)} °C inside · hot water ${h.tank_c} °C` + (h.has_car ? ` · car ${h.car_pct} %${h.car_home ? "" : ", away"}` : "");
+  devices(v.devices);
+  const into = [[f.sun, "sun"], [f.from_car, "car"], [f.from_grid, "grid"]].filter(a => a[0] >= .05).map(a => `${kw(a[0])} ${a[1]}`);
+  const go = [[f.always, "always on and lights"], [f.heat, "heat pump"], [f.water, "hot water"], [f.machines, "machines"], [f.to_car + f.grid_to_car, "into the car"], [f.to_grid, "sold"]].filter(a => a[0] >= .05).map(a => `${kw(a[0])} ${a[1]}`);
+  $("power").textContent = `From: ${into.join(" + ") || "nothing"}. To: ${go.join(" + ") || "nothing"}.`;
+  $("board").textContent = `${{ G: "green light", R: "red light" }[d.light] || "light off"}, washer motor ${d.washer ? "on" : "off"}`;
+  $("planTitle").textContent = `The next 36 hours, planned at ${v.plan.made} · cheap below ${v.plan.cheap}, expensive from ${v.plan.expensive}`;
+  chart(v.plan); list("notes", v.plan.notes, "No notes in this plan.");
+  list("events", v.events.map(e => `${e.t}  ${e.text}`), "Nothing since live mode started.");
+}
+let locating = "";
+$("locate").onclick = () => {
+  locating = "Asking the browser where this computer is…";
+  const fail = m => { locating = m; setTimeout(() => locating = "", 6000); };
+  if (!navigator.geolocation) return fail("This browser can't tell the location.");
+  navigator.geolocation.getCurrentPosition(async p => {
+    try {
+      const r = await fetch("/v1/live/place", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lat: p.coords.latitude, lon: p.coords.longitude, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }) });
+      if (!r.ok) throw new Error((await r.json()).detail);
+      locating = "";
+    } catch (e) { fail("That didn't work: " + e.message); }
+  }, e => fail("No location: " + e.message), { timeout: 15000 });
+};
+async function poll() {
+  try {
+    const r = await fetch("/v1/live/inputs", { cache: "no-store", signal: AbortSignal.timeout(4000) });
+    if (!r.ok) throw new Error(r.status);
+    const v = await r.json();
+    try { show(v); } catch (e) { console.error(e); say("The page couldn't show this message: " + e.message, "dim"); }
+  } catch (e) { say("The backend isn't answering.", $("clock").textContent ? "dim" : "off"); }
+  setTimeout(poll, 400);
+}
+poll();
+</script></body></html>

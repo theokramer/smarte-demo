@@ -52,7 +52,8 @@ live:
 # the split screen for the demo video: DAY = demo-day-de-evening (the cloudy day with a grey evening) | sunny | cloudy | an imported
 # day, SECONDS = real seconds per day
 DAY ?= demo-day-de-evening
-SECONDS ?= 180
+# 05:30 to midnight in one minute: 60 s * 24 h / 18.5 h
+SECONDS ?= 77.8
 video:
 	@echo "Video: http://localhost:8000/video (the day starts at once; R restarts it, Space pauses)"
 	(sleep 2 && open "http://localhost:8000/video") &
